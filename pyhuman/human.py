@@ -19,7 +19,10 @@ def emulation_loop(workflows, clustersize, taskinterval, taskgroupinterval, extr
             sleep(random.randrange(taskinterval))
             index = random.randrange(len(workflows))
             print(workflows[index].display)
-            workflows[index].action(extra)
+            try:
+                workflows[index].action(extra)
+            except Exception as e:  # for example a page without the expected content
+                print('Error in this task, going on with the next one. {!r}'.format(e))
         sleep(random.randrange(taskgroupinterval))
 
 

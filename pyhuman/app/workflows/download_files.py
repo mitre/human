@@ -1,4 +1,3 @@
-import http.client
 import os
 import urllib.request
 import json
@@ -37,10 +36,7 @@ class DownloadFiles(BaseWorkflow):
     def _download_files(self):
         random_function_selector = [self._download_xkcd, self._download_wikipedia, self._download_nist]
         directory = os.path.join(os.path.expanduser("~"), "Downloads")
-        try:
-            random.choice(random_function_selector)(directory)
-        except (OSError, http.client.HTTPException) as error:  # an OSError is also what an answer that takes too long raises
-            print(f"Error downloading a file: {error}")
+        random.choice(random_function_selector)(directory)
         sleep(self.input_wait_time)
 
     def _download_wikipedia(self, directory):

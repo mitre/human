@@ -1,9 +1,12 @@
 import ast
 import importlib
+import io
 import os
+import random
 import re
 import sys
 from pathlib import Path
+from types import ModuleType
 from unittest.mock import MagicMock
 
 import pytest
@@ -214,7 +217,7 @@ class TestWorkflowImports:
 
 
 class TestSlowSites:
-    """A site that does not answer must neither stop the simulated person for ever nor end the program."""
+    """A site that does not answer must not stop the simulated person for ever."""
 
     def test_every_call_to_the_network_has_a_timeout(self):
         calls = {}
@@ -227,37 +230,92 @@ class TestSlowSites:
         assert len(calls) >= 5
         assert [call for call, has_timeout in calls.items() if not has_timeout] == []
 
+
+WORKFLOWS = sorted(name[:-3] for name in os.listdir(WORKFLOWS_DIR) if name.endswith('.py') and not name.startswith('_'))
+PAGES = {
+    'no answer': None, 'an empty page': '', 'a page that says busy': '<html>busy</html>', 'no picture': '{}',
+    'a picture at another address': '{"img": "https://example.com/a.png"}'
+}
+
+
+class Answer(io.BytesIO):
+    """An answer of a site, as urllib and requests give it."""
+    def __init__(self, page):
+        super().__init__(page.encode())
+        self.text, self.content = page, page.encode()
+
+
+class TestPersonGoesOn:
+    """Whatever goes wrong in one task, the simulated person goes on with the next one."""
+
     @pytest.fixture
-    def download_files(self, monkeypatch, tmp_path):
+    def program(self, monkeypatch, tmp_path):
+        """The program with stand-ins for what the server does not need. No browser, program or site is opened."""
+        errors = ModuleType('selenium.common.exceptions')
+        errors.WebDriverException = type('WebDriverException', (Exception,), {})
+        errors.__getattr__ = lambda name: type(name, (errors.WebDriverException,), {})
+        for name in ('bs4', 'lorem', 'lorem.text', 'pyautogui', 'selenium', 'selenium.webdriver', 'selenium.webdriver.chrome',
+                     'selenium.webdriver.chrome.service', 'selenium.webdriver.common', 'selenium.webdriver.common.action_chains',
+                     'selenium.webdriver.common.by', 'selenium.webdriver.common.keys', 'selenium.webdriver.support',
+                     'selenium.webdriver.support.ui', 'selenium.webdriver.support.wait', 'selenium.common', 'webdriver_manager',
+                     'webdriver_manager.chrome'):
+            monkeypatch.setitem(sys.modules, name, MagicMock())
+        monkeypatch.setitem(sys.modules, errors.__name__, errors)
+        for name in [name for name in sys.modules if name.split('.')[0] == 'pyhuman']:
+            monkeypatch.delitem(sys.modules, name)
         monkeypatch.syspath_prepend(PLUGIN_DIR)
-        try:
-            importlib.import_module('bs4')
-        except ImportError:  # the server does not need it
-            monkeypatch.setitem(sys.modules, 'bs4', MagicMock())
-        module = importlib.import_module('pyhuman.app.workflows.download_files')
-        monkeypatch.setattr(module, 'sleep', lambda seconds: None)
+        monkeypatch.setattr('time.sleep', lambda seconds: None)
+        monkeypatch.setattr('subprocess.Popen', MagicMock(side_effect=FileNotFoundError))
+        monkeypatch.setattr('os.startfile', MagicMock(side_effect=FileNotFoundError), raising=False)
         monkeypatch.setenv('HOME', str(tmp_path))
         monkeypatch.setenv('USERPROFILE', str(tmp_path))
         (tmp_path / 'Downloads').mkdir()
-        return module
+        yield importlib.import_module('pyhuman.human')
+        for name in [name for name in sys.modules if name.split('.')[0] == 'pyhuman']:
+            del sys.modules[name]
 
-    def test_person_goes_on_when_a_site_does_not_answer(self, download_files, monkeypatch):
-        def no_answer(*args, **kwargs):
-            raise TimeoutError('timed out')
+    @staticmethod
+    def show(page, monkeypatch):
+        """Every site answers with this page, in the browser too."""
+        def answer(*args, **kwargs):
+            if page is None:
+                raise TimeoutError('timed out')
+            return Answer(page)
 
-        monkeypatch.setattr(download_files.urllib.request, 'urlopen', no_answer)
-        monkeypatch.setattr(download_files.requests, 'get', no_answer)
-        workflow = download_files.load()
-        downloads = [name for name in dir(workflow) if name.startswith('_download_') and name != '_download_files']
-        assert len(downloads) >= 3
-        for name in downloads:
-            monkeypatch.setattr(download_files.random, 'choice', lambda functions, name=name: getattr(workflow, name))
-            workflow.action()
+        monkeypatch.setattr('urllib.request.urlopen', answer)
+        monkeypatch.setattr('requests.get', answer)
+        sys.modules['bs4'].BeautifulSoup.return_value.select.return_value = []
+        errors = sys.modules['selenium.common.exceptions']
+        browser = sys.modules['selenium'].webdriver.Chrome.return_value
+        browser.title = 'busy'
+        browser.get.side_effect = errors.TimeoutException if page is None else None
+        browser.find_element.side_effect = errors.NoSuchElementException
+        browser.find_elements.return_value = []
 
-    def test_file_is_saved(self, download_files, monkeypatch, tmp_path):
-        answer = MagicMock()
-        answer.__enter__.return_value.read.return_value = b'picture'
-        monkeypatch.setattr(download_files.urllib.request, 'urlopen', lambda url, timeout: answer)
-        monkeypatch.setattr(download_files.json, 'load', lambda request: {'img': 'https://imgs.xkcd.com/comics/a.png'})
-        download_files.load()._download_xkcd(str(tmp_path / 'Downloads'))
-        assert (tmp_path / 'Downloads' / 'a.png').read_bytes() == b'picture'
+    def test_all_workflows_are_found(self):
+        assert len(WORKFLOWS) >= 9
+
+    @pytest.mark.parametrize('page', PAGES.values(), ids=PAGES)
+    @pytest.mark.parametrize('name', WORKFLOWS)
+    def test_after_a_task_that_failed(self, program, monkeypatch, name, page):
+        self.show(page, monkeypatch)
+        workflow = importlib.import_module('pyhuman.app.workflows.' + name).load()
+        workflow.action = MagicMock(wraps=workflow.action)
+        random.seed(1)
+        turns = 40  # enough for everything that a workflow chooses between
+        monkeypatch.setattr(program, 'sleep', MagicMock(side_effect=[None] * turns + [KeyboardInterrupt]))
+        with pytest.raises(KeyboardInterrupt):  # the one after the last turn
+            program.emulation_loop([workflow], turns, 1, 1, ['no-such-program'])
+        assert workflow.action.call_count == turns
+
+    @pytest.mark.parametrize('stop', [KeyboardInterrupt, SystemExit])
+    def test_but_not_after_a_stop(self, program, monkeypatch, stop):
+        monkeypatch.setattr(program, 'sleep', MagicMock(side_effect=[None, AssertionError('went on')]))
+        workflow = MagicMock(action=MagicMock(side_effect=stop))
+        with pytest.raises(stop):
+            program.emulation_loop([workflow], 2, 1, 1, [])
+
+    def test_file_is_saved(self, program, monkeypatch, tmp_path):
+        self.show('{"img": "https://imgs.xkcd.com/comics/a.png"}', monkeypatch)
+        importlib.import_module('pyhuman.app.workflows.download_files').load()._download_xkcd(str(tmp_path / 'Downloads'))
+        assert (tmp_path / 'Downloads' / 'a.png').read_bytes().startswith(b'{"img"')
