@@ -26,6 +26,8 @@ from stop_at_every_line import stand_ins
 PLUGIN = Path(__file__).resolve().parents[1]
 FOLDER = Path('pyhuman', 'app', 'workflows')
 FILES = sorted(file for file in (PLUGIN / FOLDER).glob('*.py') if not file.name.startswith('_'))
+PROGRAM = {file.relative_to(PLUGIN / 'pyhuman') for file in (PLUGIN / 'pyhuman').rglob('*')
+           if file.is_file() and not file.name.startswith(('_', '.')) and file.parent.name != '__pycache__'}
 PROJECTS = {'bs4': 'beautifulsoup4'}  # packages that pip knows by another name
 
 OWN_ACTIVITY = '''
@@ -110,20 +112,23 @@ class TestOfferedActivities:
         assert len(FILES) >= 9
         assert len(KNOWN) >= 6
         assert len([file for file, needs in NEEDS.items() if needs]) >= 7
+        assert len(PROGRAM) >= 17
+        assert Path('app', 'utility', 'base_workflow.py') in PROGRAM  # every activity begins with it
 
     async def test_all_are_offered(self, start, activities, caplog, recwarn):
         assert await offered(await start()) == activities
         assert [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR] == []
         assert [str(entry.message) for entry in recwarn if issubclass(entry.category, SyntaxWarning)] == []
 
-    @pytest.mark.parametrize('first_line', [
-        'import a_package_that_only_the_target_has',
-        'from ctypes import windll_of_the_target',
-        'raise SystemExit("this machine has no screen")',
-    ], ids=['a package', 'a part of the system', 'a check that ends the program'])
-    async def test_an_added_one_is_offered(self, plugin, start, activities, first_line):
-        """What the first lines of an activity need or do is a matter of the machine where it runs."""
-        (plugin / FOLDER / 'own_activity.py').write_text(OWN_ACTIVITY % first_line, encoding='utf-8')
+    @pytest.mark.parametrize('text', [
+        OWN_ACTIVITY % 'import a_package_that_only_the_target_has',
+        OWN_ACTIVITY % 'from ctypes import windll_of_the_target',
+        OWN_ACTIVITY % 'raise SystemExit("this machine has no screen")',
+        OWN_ACTIVITY.replace(' =', ': str =') % '',
+    ], ids=['a package', 'a part of the system', 'a check that ends the program', 'names with a type'])
+    async def test_an_added_one_is_offered(self, plugin, start, activities, text):
+        """What the first lines of an activity need or do is a matter of the machine where it runs. Its names may have a type."""
+        (plugin / FOLDER / 'own_activity.py').write_text(text, encoding='utf-8')
         try:
             client = await start()
         except SystemExit as e:
@@ -133,7 +138,8 @@ class TestOfferedActivities:
     @pytest.mark.parametrize('text', [
         'def load(:', 'WORKFLOW_NAME = "OwnActivity"', OWN_ACTIVITY % 'PLACE = "caf\xe9"', 'WORKFLOW_NAME = "Own" + str(1)\nWORKFLOW_DESCRIPTION = "Added"',
         OWN_ACTIVITY % '' + 'WORKFLOW_NAME += "Two"', 'WORKFLOW_NAME = 1\nWORKFLOW_DESCRIPTION = "Added"',
-    ], ids=['not Python', 'no description', 'another encoding', 'a name that is worked out', 'a name with an addition', 'a number'])
+        'WORKFLOW_NAME: str\nWORKFLOW_DESCRIPTION: str = "Added"',
+    ], ids=['not Python', 'no description', 'another encoding', 'a name that is worked out', 'a name with an addition', 'a number', 'a type only'])
     async def test_one_that_cannot_be_read_is_named(self, plugin, start, activities, caplog, text):
         """The log names it, no wrong name is offered, and the others are offered in any case."""
         (plugin / FOLDER / 'own_activity.py').write_bytes(text.encode('latin-1'))
@@ -169,20 +175,24 @@ class TestOfferedActivities:
         reader = importlib.import_module('plugins.human.app.workflow_reader')
         assert reader.find_packages(file, plugin / 'pyhuman') == needs
 
+    @pytest.mark.parametrize('chosen', [FILES[:1], FILES], ids=['one', 'all'])
     @pytest.mark.parametrize('platform', ['linux', 'darwin', 'windows-psh'])
-    async def test_all_can_be_packed(self, plugin, start, activities, platform):
-        """The package holds every chosen activity, and its list of requirements names what they import."""
+    async def test_they_can_be_packed(self, plugin, start, activities, platform, chosen):
+        """The package holds the chosen activities and the rest of the program, and its list of requirements names what they import."""
         client = await start()
+        chosen = {file.name for file in chosen}
         answer = await client.post('/plugin/human/api', json=dict(
             index='build_human', name='person', platform=platform, task_interval=1, task_cluster_interval=1, task_count=1, extra=[],
-            tasks=[name for name, _ in activities.values()]))
-        assert {entry['file'] for entry in (await answer.json() or {}).get('workflows', [])} == set(activities)
+            tasks=[activities[file][0] for file in chosen]))
+        assert {entry['file'] for entry in (await answer.json() or {}).get('workflows', [])} == chosen
         if platform == 'windows-psh':
             with zipfile.ZipFile(str(plugin / 'payloads' / 'person.zip')) as package:
-                files = {name: package.read(name) for name in package.namelist()}
+                files = {Path(name): package.read(name) for name in package.namelist()}
         else:
             with tarfile.open(str(plugin / 'payloads' / 'person.tar.gz')) as package:
-                files = {member.name: package.extractfile(member).read() for member in package if member.isfile()}
-        assert {Path(name).name for name in files if Path(name).parent == Path('app', 'workflows')} == set(activities)
-        listed = {line.split('=')[0].rstrip('<>~! \n').replace('-', '_').lower() for line in io.StringIO(files['requirements.txt'].decode())}
-        assert {file: needs for file, needs in NEEDS.items() if not {PROJECTS.get(name, name).lower() for name in needs} <= listed} == {}
+                files = {Path(member.name): package.extractfile(member).read() for member in package if member.isfile()}
+        assert {name.name for name in files if name.parent == Path('app', 'workflows')} == chosen
+        others = {Path('app', 'workflows', file) for file in set(activities) - chosen}
+        assert {name for name in PROGRAM - others if files.get(name) != (plugin / 'pyhuman' / name).read_bytes()} == set()
+        listed = {line.split('=')[0].rstrip('<>~! \n').replace('-', '_').lower() for line in io.StringIO(files[Path('requirements.txt')].decode())}
+        assert {file: NEEDS[file] for file in chosen if not {PROJECTS.get(name, name).lower() for name in NEEDS[file]} <= listed} == {}
