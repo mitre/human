@@ -10,6 +10,7 @@ from time import sleep
 TASK_CLUSTER_COUNT = 5
 TASK_INTERVAL_SECONDS = 10
 GROUPING_INTERVAL_SECONDS = 500
+WAIT_AFTER_FAILED_TASK_SECONDS = 2
 EXTRA_DEFAULTS = []
 
 
@@ -22,7 +23,8 @@ def emulation_loop(workflows, clustersize, taskinterval, taskgroupinterval, extr
             try:
                 workflows[index].action(extra)
             except Exception as e:  # for example a page without the expected content
-                print('Error in this task, going on with the next one. {!r}'.format(e))
+                print('Error in this task, going on with the next one. {}: {}'.format(type(e).__name__, e))
+                sleep(WAIT_AFTER_FAILED_TASK_SECONDS)
         sleep(random.randrange(taskgroupinterval))
 
 
@@ -50,9 +52,11 @@ def run(clustersize, taskinterval, taskgroupinterval, extra):
     workflows = import_workflows()
 
     def signal_handler(sig, frame):
-        for workflow in workflows:
-            workflow.cleanup()
-        exit(0)
+        try:
+            for workflow in workflows:
+                workflow.cleanup()
+        finally:  # a browser that cannot be closed must not keep the program running
+            sys.exit(0)
     
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)

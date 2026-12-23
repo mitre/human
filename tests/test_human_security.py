@@ -1,15 +1,18 @@
 import ast
 import importlib
-import io
+import json
 import os
 import random
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
-from types import ModuleType
 from unittest.mock import MagicMock
 
 import pytest
+
+from stop_at_every_line import show, stand_ins
 
 PLUGIN_DIR = os.path.join(os.path.dirname(__file__), '..')
 WORKFLOWS_DIR = os.path.join(PLUGIN_DIR, 'pyhuman', 'app', 'workflows')
@@ -238,29 +241,14 @@ PAGES = {
 }
 
 
-class Answer(io.BytesIO):
-    """An answer of a site, as urllib and requests give it."""
-    def __init__(self, page):
-        super().__init__(page.encode())
-        self.text, self.content = page, page.encode()
-
-
 class TestPersonGoesOn:
     """Whatever goes wrong in one task, the simulated person goes on with the next one."""
 
     @pytest.fixture
     def program(self, monkeypatch, tmp_path):
         """The program with stand-ins for what the server does not need. No browser, program or site is opened."""
-        errors = ModuleType('selenium.common.exceptions')
-        errors.WebDriverException = type('WebDriverException', (Exception,), {})
-        errors.__getattr__ = lambda name: type(name, (errors.WebDriverException,), {})
-        for name in ('bs4', 'lorem', 'lorem.text', 'pyautogui', 'selenium', 'selenium.webdriver', 'selenium.webdriver.chrome',
-                     'selenium.webdriver.chrome.service', 'selenium.webdriver.common', 'selenium.webdriver.common.action_chains',
-                     'selenium.webdriver.common.by', 'selenium.webdriver.common.keys', 'selenium.webdriver.support',
-                     'selenium.webdriver.support.ui', 'selenium.webdriver.support.wait', 'selenium.common', 'webdriver_manager',
-                     'webdriver_manager.chrome'):
-            monkeypatch.setitem(sys.modules, name, MagicMock())
-        monkeypatch.setitem(sys.modules, errors.__name__, errors)
+        for name, module in stand_ins().items():
+            monkeypatch.setitem(sys.modules, name, module)
         for name in [name for name in sys.modules if name.split('.')[0] == 'pyhuman']:
             monkeypatch.delitem(sys.modules, name)
         monkeypatch.syspath_prepend(PLUGIN_DIR)
@@ -276,37 +264,39 @@ class TestPersonGoesOn:
 
     @staticmethod
     def show(page, monkeypatch):
-        """Every site answers with this page, in the browser too."""
-        def answer(*args, **kwargs):
-            if page is None:
-                raise TimeoutError('timed out')
-            return Answer(page)
-
+        answer = show(sys.modules, page)
         monkeypatch.setattr('urllib.request.urlopen', answer)
         monkeypatch.setattr('requests.get', answer)
-        sys.modules['bs4'].BeautifulSoup.return_value.select.return_value = []
-        errors = sys.modules['selenium.common.exceptions']
-        browser = sys.modules['selenium'].webdriver.Chrome.return_value
-        browser.title = 'busy'
-        browser.get.side_effect = errors.TimeoutException if page is None else None
-        browser.find_element.side_effect = errors.NoSuchElementException
-        browser.find_elements.return_value = []
 
     def test_all_workflows_are_found(self):
         assert len(WORKFLOWS) >= 9
 
     @pytest.mark.parametrize('page', PAGES.values(), ids=PAGES)
     @pytest.mark.parametrize('name', WORKFLOWS)
-    def test_after_a_task_that_failed(self, program, monkeypatch, name, page):
+    def test_after_a_task_that_failed(self, program, monkeypatch, capsys, name, page):
+        """The program says why the task failed, and waits a little even when its intervals are the shortest."""
         self.show(page, monkeypatch)
         workflow = importlib.import_module('pyhuman.app.workflows.' + name).load()
-        workflow.action = MagicMock(wraps=workflow.action)
+        work, turns, reasons, waits = workflow.action, [], [], []
+
+        def action(extra):
+            if len(turns) == 40:  # enough for everything that a workflow chooses between
+                raise KeyboardInterrupt
+            turns.append(name)
+            try:
+                work(extra)
+            except Exception as e:
+                reasons.append('{}: {}'.format(type(e).__name__, e))
+                raise
+
+        workflow.action = action
         random.seed(1)
-        turns = 40  # enough for everything that a workflow chooses between
-        monkeypatch.setattr(program, 'sleep', MagicMock(side_effect=[None] * turns + [KeyboardInterrupt]))
-        with pytest.raises(KeyboardInterrupt):  # the one after the last turn
-            program.emulation_loop([workflow], turns, 1, 1, ['no-such-program'])
-        assert workflow.action.call_count == turns
+        monkeypatch.setattr(program, 'sleep', waits.append)
+        with pytest.raises(KeyboardInterrupt):
+            program.emulation_loop([workflow], 10, 1, 1, ['no-such-program'])
+        said = [line for line in capsys.readouterr().out.splitlines() if line.startswith('Error in this task')]
+        assert len(said) == len(reasons) == len([seconds for seconds in waits if seconds >= 1])
+        assert [reason for reason, line in zip(reasons, said) if not line.endswith(reason)] == []
 
     @pytest.mark.parametrize('stop', [KeyboardInterrupt, SystemExit])
     def test_but_not_after_a_stop(self, program, monkeypatch, stop):
@@ -319,3 +309,37 @@ class TestPersonGoesOn:
         self.show('{"img": "https://imgs.xkcd.com/comics/a.png"}', monkeypatch)
         importlib.import_module('pyhuman.app.workflows.download_files').load()._download_xkcd(str(tmp_path / 'Downloads'))
         assert (tmp_path / 'Downloads' / 'a.png').read_bytes().startswith(b'{"img"')
+
+
+class TestStop:
+    """A stop signal ends the program, whatever it is doing."""
+
+    @pytest.mark.skipif(not hasattr(os, 'fork'), reason='needs a system that can copy a process')
+    @pytest.mark.parametrize('stop, closing', [('SIGTERM', 'works'), ('SIGINT', 'fails')], ids=['SIGTERM', 'SIGINT, and closing the browser fails'])
+    @pytest.mark.parametrize('task', WORKFLOWS)
+    def test_a_signal_at_any_line_ends_the_program(self, tmp_path, task, stop, closing):
+        program = tmp_path / 'program'
+        shutil.copytree(os.path.join(PLUGIN_DIR, 'pyhuman'), str(program), ignore=lambda folder, names: [
+            name for name in names if os.path.basename(folder) == 'workflows' and name != task + '.py'])
+        (tmp_path / 'Downloads').mkdir()
+        run = subprocess.run([sys.executable, str(Path(__file__).with_name('stop_at_every_line.py')), str(program), stop, closing],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=600, cwd=str(tmp_path),
+                             env=dict(os.environ, HOME=str(tmp_path), PYTHONPATH='', PYTHONDONTWRITEBYTECODE='1'))
+        assert run.returncode == 0, run.stderr
+        ends = json.loads(run.stdout)
+        assert {line: end for line, end in ends.items() if end != 'ended'} == {}, run.stderr[-2000:]
+        lines = {int(line.split(':')[1]) for line in ends if line.startswith(task + '.py:')}
+        inside = [{number for part in node.body for number in range(part.lineno, part.end_lineno + 1)}
+                  for node in ast.walk(ast.parse((program / 'app' / 'workflows' / (task + '.py')).read_text(encoding='utf-8')))
+                  if isinstance(node, ast.Try)]
+        assert lines and all(lines & numbers for numbers in inside), 'a try block that the signal never met'
+
+    def test_no_program_catches_a_stop(self):
+        handlers = {}
+        for file in Path(PLUGIN_DIR).rglob('*.py'):
+            if file.parent.name != 'tests':
+                for node in ast.walk(ast.parse(file.read_text(encoding='utf-8'))):
+                    if isinstance(node, ast.ExceptHandler):
+                        handlers['%s:%d' % (file.name, node.lineno)] = ast.unparse(node.type) if node.type else 'BaseException'
+        assert len(handlers) >= 15
+        assert {place: names for place, names in handlers.items() if re.search('BaseException|SystemExit', names)} == {}

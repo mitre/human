@@ -103,7 +103,7 @@ class GoogleSearch(BaseWorkflow):
                 self.driver.driver.execute_script("arguments[0].target='_self';", clickable)
                 clickable.click()
                 print("........ successful navigation")
-            except:
+            except Exception:
                 print("........ X unsuccessful navigation")
                 pass
 
