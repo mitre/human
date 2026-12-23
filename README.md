@@ -9,13 +9,18 @@ The Human plugin allows you to build “humans” that will perform user actions
 ## Requirements
 
 ### Caldera Server
-On the Caldera server, there are additional python packages required to use the Human plugin. These python packages can be installed by navigating to the plugins/human/directory and running the command `pip3 install -r requirements.txt`.
+No additional Python packages are required on the Caldera server. It reads the names of the activities from their files and does not run them. When the server starts, its log says which packages each activity needs on the target machine.
 
 ### Target Machine 
 * Linux, MacOS, or Windows (with Powershell)
 * Python3
 * Python package `virtualenv`
 * Google Chrome
+
+The command that starts a human also installs the Python packages of its activities on the target machine, from `pyhuman/requirements.txt`.
+
+### Adding an Activity
+Put the file in `pyhuman/app/workflows`. It has to give `WORKFLOW_NAME` and `WORKFLOW_DESCRIPTION` a plain text at the top level, for example `WORKFLOW_NAME = 'ListFiles'`. The server names a file that it cannot read in its log. Add the packages that the activity imports to `pyhuman/requirements.txt`.
 
 ## Further Reading
 *   [Step by step instructions for setting up & using the Human Plugin](https://github.com/mitre/human/wiki)

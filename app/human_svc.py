@@ -1,13 +1,13 @@
 import os
-import sys
 import zipfile
 import tarfile
 
-from importlib import import_module
+from pathlib import Path
 
 from app.utility.base_service import BaseService
 from plugins.human.app.c_human import Human
 from plugins.human.app.c_workflow import Workflow
+from plugins.human.app.workflow_reader import find_packages, read_texts
 
 
 class HumanService(BaseService):
@@ -18,7 +18,6 @@ class HumanService(BaseService):
         self.log = self.add_service('human_svc', self)
         self.human_dir = os.path.relpath(os.path.join('plugins', 'human'))
         self.pyhuman_path = os.path.join(self.human_dir, 'pyhuman')
-        sys.path.insert(0, self.pyhuman_path)  # needed to load relative module paths in pyhuman for workflows
 
     async def build_human(self, data):
         try:
@@ -42,14 +41,16 @@ class HumanService(BaseService):
     """ PRIVATE """
 
     async def _load_workflow_module(self, root, workflow_file):
-        module_path = os.path.join(root, workflow_file.split('.')[0]).replace(os.path.sep, '.')
+        """Only reads the file: the activity runs on another machine, so this server does not need its packages."""
         try:
-            module = import_module(module_path)
-            workflow_name = getattr(module, 'WORKFLOW_NAME')
-            workflow_description = getattr(module, 'WORKFLOW_DESCRIPTION')
-            await self.data_svc.store(Workflow(name=workflow_name, description=workflow_description, file=workflow_file))
+            path = Path(root, workflow_file)
+            name, description = read_texts(path, 'WORKFLOW_NAME', 'WORKFLOW_DESCRIPTION')
+            packages = find_packages(path, Path(self.pyhuman_path))
+            await self.data_svc.store(Workflow(name=name, description=description, file=workflow_file))
+            if packages:
+                self.log.info('%s needs these Python packages where it runs, not on this server: %s' % (name, ', '.join(sorted(packages))))
         except Exception as e:
-            self.log.error('Error loading extension=%s, %s' % (module_path, e))
+            self.log.error('Error loading extension=%s, %s' % (workflow_file, e))
 
     async def _create_windows_archive(self, payload_path, behaviors, name):
         file_name = name + '.zip'

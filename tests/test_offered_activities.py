@@ -111,9 +111,10 @@ class TestOfferedActivities:
         assert len(KNOWN) >= 6
         assert len([file for file, needs in NEEDS.items() if needs]) >= 7
 
-    async def test_all_are_offered(self, start, activities, caplog):
+    async def test_all_are_offered(self, start, activities, caplog, recwarn):
         assert await offered(await start()) == activities
         assert [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR] == []
+        assert [str(entry.message) for entry in recwarn if issubclass(entry.category, SyntaxWarning)] == []
 
     @pytest.mark.parametrize('first_line', [
         'import a_package_that_only_the_target_has',
@@ -130,14 +131,14 @@ class TestOfferedActivities:
         assert await offered(client) == dict(activities, **{'own_activity.py': ('OwnActivity', 'An activity that somebody added')})
 
     @pytest.mark.parametrize('text', [
-        'def load(:', 'WORKFLOW_NAME = "OwnActivity"', OWN_ACTIVITY % '# caf\xe9', 'WORKFLOW_NAME = "Own" + str(1)\nWORKFLOW_DESCRIPTION = "Added"',
-    ], ids=['not Python', 'no description', 'another encoding', 'a name that is worked out'])
+        'def load(:', 'WORKFLOW_NAME = "OwnActivity"', OWN_ACTIVITY % 'PLACE = "caf\xe9"', 'WORKFLOW_NAME = "Own" + str(1)\nWORKFLOW_DESCRIPTION = "Added"',
+        OWN_ACTIVITY % '' + 'WORKFLOW_NAME += "Two"', 'WORKFLOW_NAME = 1\nWORKFLOW_DESCRIPTION = "Added"',
+    ], ids=['not Python', 'no description', 'another encoding', 'a name that is worked out', 'a name with an addition', 'a number'])
     async def test_one_that_cannot_be_read_is_named(self, plugin, start, activities, caplog, text):
-        """It is offered or the log names it, and the others are offered in any case."""
+        """The log names it, no wrong name is offered, and the others are offered in any case."""
         (plugin / FOLDER / 'own_activity.py').write_bytes(text.encode('latin-1'))
-        found = await offered(await start())
-        assert found.pop('own_activity.py', None) or 'own_activity' in caplog.text
-        assert found == activities
+        assert await offered(await start()) == activities
+        assert 'own_activity' in caplog.text
 
     async def test_what_each_one_needs_is_said(self, start, activities, caplog):
         """On the page or in the log, each time in an entry or a line that is about this activity only."""
@@ -149,6 +150,24 @@ class TestOfferedActivities:
             text = ' '.join(line for line in lines if activities[file][0] in line or Path(file).stem in line).replace('-', '_')
             said[file] = {name for name in KNOWN if name in text or PROJECTS.get(name, name) in text}
         assert said == NEEDS
+
+    @pytest.mark.parametrize('line, needs', [
+        ('import os, xml.dom', set()),
+        ('import far.away as near, other', {'far', 'other'}),
+        ('def action():\n    from far.away import thing', {'far'}),
+        ('import importlib\nimportlib.import_module("far.away")', {'far'}),
+        ('from ..utility import own_helper', {'helped'}),
+        ('from ..utility.own_helper import thing', {'helped'}),
+        ('from app.utility.own_helper import thing', {'helped'}),
+        ('import app.utility.own_helper', {'helped'}),
+    ])
+    def test_every_way_to_import_counts(self, plugin, line, needs):
+        """The files of the program are followed, also when two of them import each other."""
+        (plugin / FOLDER.parent / 'utility' / 'own_helper.py').write_text('import helped\nfrom ..workflows import own_activity', encoding='utf-8')
+        file = plugin / FOLDER / 'own_activity.py'
+        file.write_text(line, encoding='utf-8')
+        reader = importlib.import_module('plugins.human.app.workflow_reader')
+        assert reader.find_packages(file, plugin / 'pyhuman') == needs
 
     @pytest.mark.parametrize('platform', ['linux', 'darwin', 'windows-psh'])
     async def test_all_can_be_packed(self, plugin, start, activities, platform):
