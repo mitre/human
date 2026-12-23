@@ -1,6 +1,10 @@
 import ast
+import importlib
 import os
 import re
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -207,3 +211,53 @@ class TestWorkflowImports:
                 pytest.fail(
                     f"Workflow {fname} has a syntax error: {e}"
                 )
+
+
+class TestSlowSites:
+    """A site that does not answer must neither stop the simulated person for ever nor end the program."""
+
+    def test_every_call_to_the_network_has_a_timeout(self):
+        calls = {}
+        for file in Path(PLUGIN_DIR).rglob('*.py'):
+            for node in ast.walk(ast.parse(file.read_text(encoding='utf-8'))):
+                if isinstance(node, ast.Call) and re.fullmatch(
+                        r'requests\.(get|post|put|patch|delete|head|options|request)|(.*\.)?(urlopen|urlretrieve|create_connection)',
+                        ast.unparse(node.func)):
+                    calls['%s:%d' % (file.name, node.lineno)] = any(keyword.arg == 'timeout' for keyword in node.keywords)
+        assert len(calls) >= 5
+        assert [call for call, has_timeout in calls.items() if not has_timeout] == []
+
+    @pytest.fixture
+    def download_files(self, monkeypatch, tmp_path):
+        monkeypatch.syspath_prepend(PLUGIN_DIR)
+        try:
+            importlib.import_module('bs4')
+        except ImportError:  # the server does not need it
+            monkeypatch.setitem(sys.modules, 'bs4', MagicMock())
+        module = importlib.import_module('pyhuman.app.workflows.download_files')
+        monkeypatch.setattr(module, 'sleep', lambda seconds: None)
+        monkeypatch.setenv('HOME', str(tmp_path))
+        monkeypatch.setenv('USERPROFILE', str(tmp_path))
+        (tmp_path / 'Downloads').mkdir()
+        return module
+
+    def test_person_goes_on_when_a_site_does_not_answer(self, download_files, monkeypatch):
+        def no_answer(*args, **kwargs):
+            raise TimeoutError('timed out')
+
+        monkeypatch.setattr(download_files.urllib.request, 'urlopen', no_answer)
+        monkeypatch.setattr(download_files.requests, 'get', no_answer)
+        workflow = download_files.load()
+        downloads = [name for name in dir(workflow) if name.startswith('_download_') and name != '_download_files']
+        assert len(downloads) >= 3
+        for name in downloads:
+            monkeypatch.setattr(download_files.random, 'choice', lambda functions, name=name: getattr(workflow, name))
+            workflow.action()
+
+    def test_file_is_saved(self, download_files, monkeypatch, tmp_path):
+        answer = MagicMock()
+        answer.__enter__.return_value.read.return_value = b'picture'
+        monkeypatch.setattr(download_files.urllib.request, 'urlopen', lambda url, timeout: answer)
+        monkeypatch.setattr(download_files.json, 'load', lambda request: {'img': 'https://imgs.xkcd.com/comics/a.png'})
+        download_files.load()._download_xkcd(str(tmp_path / 'Downloads'))
+        assert (tmp_path / 'Downloads' / 'a.png').read_bytes() == b'picture'

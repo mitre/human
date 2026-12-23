@@ -1,3 +1,4 @@
+import http.client
 import os
 import urllib.request
 import json
@@ -14,6 +15,7 @@ WORKFLOW_NAME = 'DownloadFiles'
 WORKFLOW_DESCRIPTION = 'Download files'
 
 DEFAULT_INPUT_WAIT_TIME = 2
+DEFAULT_TIMEOUT = 30
 
 
 def load():
@@ -35,7 +37,10 @@ class DownloadFiles(BaseWorkflow):
     def _download_files(self):
         random_function_selector = [self._download_xkcd, self._download_wikipedia, self._download_nist]
         directory = os.path.join(os.path.expanduser("~"), "Downloads")
-        random.choice(random_function_selector)(directory)
+        try:
+            random.choice(random_function_selector)(directory)
+        except (OSError, http.client.HTTPException) as error:  # an OSError is also what an answer that takes too long raises
+            print(f"Error downloading a file: {error}")
         sleep(self.input_wait_time)
 
     def _download_wikipedia(self, directory):
@@ -55,10 +60,7 @@ class DownloadFiles(BaseWorkflow):
             return
         pic_url = json.load(request)['img']
         pic_name = pic_url.split("https://imgs.xkcd.com/comics/", 1)[1]
-        try:
-            urllib.request.urlretrieve(pic_url, os.path.join(directory, pic_name))
-        except urllib.error.URLError:
-            return
+        self._save(pic_url, os.path.join(directory, pic_name))
 
     def _download_nist(self, directory):
         # Get random page of NIST search results
@@ -76,7 +78,11 @@ class DownloadFiles(BaseWorkflow):
         if publication_download_link is not None:
             file_url = (publication_download_link.get('href'))
             file_name = publication_url.split("https://www.nist.gov/publications/", 1)[1] + ".pdf"
-            try:
-                urllib.request.urlretrieve(file_url,  os.path.join(directory, file_name))
-            except urllib.error.URLError:
-                return
+            self._save(file_url, os.path.join(directory, file_name))
+
+    @staticmethod
+    def _save(url, path):
+        with urllib.request.urlopen(url, timeout=DEFAULT_TIMEOUT) as answer:
+            content = answer.read()
+        with open(path, 'wb') as f:
+            f.write(content)
