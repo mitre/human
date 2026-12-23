@@ -1,0 +1,169 @@
+"""The server offers every activity that the plugin ships, whatever is installed on the server.
+
+The activities run on another machine. The server lists them and packs their files, so it needs none of their packages.
+These tests need Caldera: run them from its folder, with the plugin in plugins/human.
+"""
+import ast
+import importlib
+import io
+import json
+import logging
+import shutil
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from aiohttp import web
+
+from app.service.data_svc import DataService
+from app.utility.base_service import BaseService
+from stop_at_every_line import stand_ins
+
+PLUGIN = Path(__file__).resolve().parents[1]
+FOLDER = Path('pyhuman', 'app', 'workflows')
+FILES = sorted(file for file in (PLUGIN / FOLDER).glob('*.py') if not file.name.startswith('_'))
+PROJECTS = {'bs4': 'beautifulsoup4'}  # packages that pip knows by another name
+
+OWN_ACTIVITY = '''
+%s
+WORKFLOW_NAME = 'OwnActivity'
+WORKFLOW_DESCRIPTION = 'An activity that somebody added'
+'''
+
+
+def packages(file):
+    """What a file of the program imports, also through the program's other files, and Python does not bring along."""
+    found = set()
+    for node in ast.walk(ast.parse(file.read_text(encoding='utf-8'))):
+        if isinstance(node, ast.ImportFrom) and node.level:
+            found |= packages(file.parents[node.level - 1].joinpath(*node.module.split('.')).with_suffix('.py'))
+        elif isinstance(node, ast.ImportFrom):
+            found.add(node.module.split('.')[0])
+        elif isinstance(node, ast.Import):
+            found |= {alias.name.split('.')[0] for alias in node.names}
+        elif isinstance(node, ast.Call) and ast.unparse(node.func).endswith('import_module') and isinstance(node.args[0], ast.Constant):
+            found.add(node.args[0].value.split('.')[0])
+    return found - sys.stdlib_module_names
+
+
+NEEDS = {file.name: packages(file) for file in FILES}
+KNOWN = set().union(*NEEDS.values())
+
+
+def forget(package):
+    for name in [name for name in sys.modules if name.split('.')[0] == package]:
+        del sys.modules[name]
+
+
+@pytest.fixture(scope='module')
+def activities():
+    """File -> name and description, as the program itself has them on the machine where it runs."""
+    with pytest.MonkeyPatch.context() as patch:
+        for name, module in {**{name: MagicMock() for name in KNOWN}, **stand_ins()}.items():
+            patch.setitem(sys.modules, name, module)
+        patch.syspath_prepend(str(PLUGIN))
+        forget('pyhuman')
+        loaded = {file.name: importlib.import_module('pyhuman.app.workflows.' + file.stem) for file in FILES}
+        forget('pyhuman')
+    return {file: (module.WORKFLOW_NAME, module.WORKFLOW_DESCRIPTION) for file, module in loaded.items()}
+
+
+@pytest.fixture
+def plugin(monkeypatch, tmp_path):
+    """A copy of the plugin in the working folder of a server that has none of the packages of the activities."""
+    folder = tmp_path / 'plugins' / 'human'
+    shutil.copytree(str(PLUGIN), str(folder), ignore=shutil.ignore_patterns('.git', '__pycache__', '*.tar.gz', '*.zip'))
+    for name in [name for name in sys.modules if name.split('.')[0] == 'plugins']:
+        monkeypatch.delitem(sys.modules, name)
+    for name in KNOWN:
+        monkeypatch.setitem(sys.modules, name, None)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(BaseService, '_services', {})
+    yield folder
+    forget('plugins')
+
+
+@pytest.fixture
+def start(plugin, aiohttp_client, caplog):
+    """Starts the plugin as the server does; gives a client for its routes."""
+    async def _start():
+        caplog.set_level(logging.INFO)
+        app = web.Application()
+        await importlib.import_module('plugins.human.hook').enable(dict(
+            app_svc=SimpleNamespace(application=app), data_svc=DataService(), auth_svc=SimpleNamespace(check_permissions=AsyncMock())))
+        return await aiohttp_client(app)
+    return _start
+
+
+async def offered(client):
+    return {entry['file']: (entry['name'], entry['description']) for entry in await (await client.get('/plugin/human/workflows')).json()}
+
+
+class TestOfferedActivities:
+
+    def test_subjects_are_found(self):
+        assert len(FILES) >= 9
+        assert len(KNOWN) >= 6
+        assert len([file for file, needs in NEEDS.items() if needs]) >= 7
+
+    async def test_all_are_offered(self, start, activities, caplog):
+        assert await offered(await start()) == activities
+        assert [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR] == []
+
+    @pytest.mark.parametrize('first_line', [
+        'import a_package_that_only_the_target_has',
+        'from ctypes import windll_of_the_target',
+        'raise SystemExit("this machine has no screen")',
+    ], ids=['a package', 'a part of the system', 'a check that ends the program'])
+    async def test_an_added_one_is_offered(self, plugin, start, activities, first_line):
+        """What the first lines of an activity need or do is a matter of the machine where it runs."""
+        (plugin / FOLDER / 'own_activity.py').write_text(OWN_ACTIVITY % first_line, encoding='utf-8')
+        try:
+            client = await start()
+        except SystemExit as e:
+            pytest.fail('the activity ended the server: %s' % e)
+        assert await offered(client) == dict(activities, **{'own_activity.py': ('OwnActivity', 'An activity that somebody added')})
+
+    @pytest.mark.parametrize('text', [
+        'def load(:', 'WORKFLOW_NAME = "OwnActivity"', OWN_ACTIVITY % '# caf\xe9', 'WORKFLOW_NAME = "Own" + str(1)\nWORKFLOW_DESCRIPTION = "Added"',
+    ], ids=['not Python', 'no description', 'another encoding', 'a name that is worked out'])
+    async def test_one_that_cannot_be_read_is_named(self, plugin, start, activities, caplog, text):
+        """It is offered or the log names it, and the others are offered in any case."""
+        (plugin / FOLDER / 'own_activity.py').write_bytes(text.encode('latin-1'))
+        found = await offered(await start())
+        assert found.pop('own_activity.py', None) or 'own_activity' in caplog.text
+        assert found == activities
+
+    async def test_what_each_one_needs_is_said(self, start, activities, caplog):
+        """On the page or in the log, each time in an entry or a line that is about this activity only."""
+        client = await start()
+        lines = [json.dumps(entry) for entry in await (await client.get('/plugin/human/workflows')).json()]
+        lines += [record.getMessage() for record in caplog.records]
+        said = {}
+        for file in NEEDS:
+            text = ' '.join(line for line in lines if activities[file][0] in line or Path(file).stem in line).replace('-', '_')
+            said[file] = {name for name in KNOWN if name in text or PROJECTS.get(name, name) in text}
+        assert said == NEEDS
+
+    @pytest.mark.parametrize('platform', ['linux', 'darwin', 'windows-psh'])
+    async def test_all_can_be_packed(self, plugin, start, activities, platform):
+        """The package holds every chosen activity, and its list of requirements names what they import."""
+        client = await start()
+        answer = await client.post('/plugin/human/api', json=dict(
+            index='build_human', name='person', platform=platform, task_interval=1, task_cluster_interval=1, task_count=1, extra=[],
+            tasks=[name for name, _ in activities.values()]))
+        assert {entry['file'] for entry in (await answer.json() or {}).get('workflows', [])} == set(activities)
+        if platform == 'windows-psh':
+            with zipfile.ZipFile(str(plugin / 'payloads' / 'person.zip')) as package:
+                files = {name: package.read(name) for name in package.namelist()}
+        else:
+            with tarfile.open(str(plugin / 'payloads' / 'person.tar.gz')) as package:
+                files = {member.name: package.extractfile(member).read() for member in package if member.isfile()}
+        assert {Path(name).name for name in files if Path(name).parent == Path('app', 'workflows')} == set(activities)
+        listed = {line.split('=')[0].rstrip('<>~! \n').replace('-', '_').lower() for line in io.StringIO(files['requirements.txt'].decode())}
+        assert {file: needs for file, needs in NEEDS.items() if not {PROJECTS.get(name, name).lower() for name in needs} <= listed} == {}
