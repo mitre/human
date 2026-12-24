@@ -16,6 +16,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import aiohttp_jinja2
+import jinja2
 import pytest
 from aiohttp import web
 
@@ -96,6 +98,7 @@ def start(plugin, aiohttp_client, caplog):
     async def _start():
         caplog.set_level(logging.INFO)
         app = web.Application()
+        aiohttp_jinja2.setup(app, loader=jinja2.FileSystemLoader(str(plugin / 'templates')))
         await importlib.import_module('plugins.human.hook').enable(dict(
             app_svc=SimpleNamespace(application=app), data_svc=DataService(), auth_svc=SimpleNamespace(check_permissions=AsyncMock())))
         return await aiohttp_client(app)
@@ -196,3 +199,21 @@ class TestOfferedActivities:
         assert {name for name in PROGRAM - others if files.get(name) != (plugin / 'pyhuman' / name).read_bytes()} == set()
         listed = {line.split('=')[0].rstrip('<>~! \n').replace('-', '_').lower() for line in io.StringIO(files[Path('requirements.txt')].decode())}
         assert {file: NEEDS[file] for file in chosen if not {PROJECTS.get(name, name).lower() for name in NEEDS[file]} <= listed} == {}
+
+
+class TestAnswers:
+
+    async def test_a_wrong_request_gets_a_reason(self, start):
+        """Every route of the plugin answers with what was asked for, or with an error that says why not."""
+        client = await start()
+        routes = {route.resource.canonical for route in client.app.router.routes()}
+        bodies = ['', 'text', '1', '[]', '["index"]', '{}', *(json.dumps({'index': index}) for index in ('unknown', ['build_human'], None))]
+        bodies += [json.dumps({'index': name, 'tasks': ['unknown']}) for name in ('build_human', 'load_human')]
+        wrong = []
+        for request in [(method, route, body) for route in routes for method in ('GET', 'POST', 'PUT') for body in bodies]:
+            answer = await client.request(request[0], request[1], data=request[2])
+            text = await answer.text()
+            if text in ('', 'null') or answer.status == 500 and '"error"' not in text:
+                wrong.append((*request, answer.status, text))
+        assert len(routes) >= 5
+        assert wrong == []
