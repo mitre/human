@@ -29,9 +29,6 @@ class HumanService(BaseService):
         except Exception as e:
             self.log.error('Error building human. %s' % e)
 
-    async def load_humans(self, data):
-        return [h.display for h in await self.data_svc.locate('humans', match=dict(name=data.get('name')))]
-
     async def load_available_workflows(self):
         root = os.path.join(self.pyhuman_path, 'app', 'workflows')
         for f in os.listdir(root):

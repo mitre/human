@@ -199,10 +199,10 @@ export default {
       this.serverIp = `${window.location.protocol}//${window.location.hostname}:${window.location.port}`;
 
       this.$api
-        .get("/plugin/human/workflows")
+        .get("/api/v2/plugins/human/workflows")
         .then((workflows) => {
           this.workflows = workflows.data;
-          return this.$api.get("/plugin/human/humans");
+          return this.$api.get("/api/v2/plugins/human/humans");
         })
         .then((humans) => {
           this.humans = humans.data;
@@ -258,7 +258,6 @@ export default {
       }
 
       const payload = {
-        index: "build_human",
         platform: this.selectedPlatform,
         name: this.humanName,
         task_cluster_interval: this.clusterSleepInterval,
@@ -269,7 +268,7 @@ export default {
       };
 
       this.$api
-        .post("/plugin/human/api", payload)
+        .post("/api/v2/plugins/human/humans", payload)
         .then((response) => {
           // The server keeps one human of a name, so a new one takes the place of the old one
           const place = this.humans.findIndex((human) => human.name === response.data.name);

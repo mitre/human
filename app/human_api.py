@@ -1,6 +1,19 @@
+import marshmallow as ma
 from aiohttp import web
 
+from app.api.v2.responses import JsonHttpInternalServerError
 from app.service.auth_svc import for_all_public_methods, check_authorization
+
+
+class NewHumanSchema(ma.Schema):
+    """What a request for a new human holds."""
+    name = ma.fields.String(required=True)
+    platform = ma.fields.String(required=True)
+    tasks = ma.fields.List(ma.fields.String(), required=True)
+    task_interval = ma.fields.Integer(required=True)
+    task_count = ma.fields.Integer(required=True)
+    task_cluster_interval = ma.fields.Integer(required=True)
+    extra = ma.fields.List(ma.fields.String())
 
 
 @for_all_public_methods(check_authorization)
@@ -17,15 +30,9 @@ class HumanApi:
     async def human_humans(self, request):
         return web.json_response([h.display for h in await self.data_svc.locate('humans')])
 
-    async def rest_api(self, request):
-        """Takes the name of a function as index and what it needs -> its answer, or an error with the reason."""
-        functions = dict(build_human=self.human_svc.build_human, load_human=self.human_svc.load_humans)
-        try:
-            data = dict(await request.json())
-            function = functions[data.pop('index')]
-        except (ValueError, TypeError, KeyError):
-            return web.json_response(dict(error='The request has to be JSON with one of these as index: %s' % ', '.join(functions)), status=400)
-        answer = await function(data)
-        if answer is None:
-            return web.json_response(dict(error='The human was not built. The log of the server says why.'), status=500)
-        return web.json_response(answer)
+    async def create_human(self, request):
+        """Builds the human that the body describes. It takes the place of an earlier one with the same name."""
+        human = await self.human_svc.build_human(NewHumanSchema().load(await request.json()))
+        if human is None:
+            raise JsonHttpInternalServerError('The human was not built. The log of the server says why.')
+        return web.json_response(human)

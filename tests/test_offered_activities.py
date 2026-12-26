@@ -10,21 +10,17 @@ import io
 import json
 import logging
 import pickle
-import shutil
 import sys
 import tarfile
 import zipfile
 from collections import defaultdict
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
-from aiohttp import web
 
-from app.service.data_svc import DataService
 from app.utility.base_object import BaseObject
-from app.utility.base_service import BaseService
+from plugins.human.tests.core import TEAMS, Core, copy_plugin
 from stop_at_every_line import stand_ins
 
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -32,6 +28,8 @@ FOLDER = Path('pyhuman', 'app', 'workflows')
 FILES = sorted(file for file in (PLUGIN / FOLDER).glob('*.py') if not file.name.startswith('_'))
 PROGRAM = {file.relative_to(PLUGIN / 'pyhuman') for file in (PLUGIN / 'pyhuman').rglob('*')
            if file.is_file() and not file.name.startswith(('_', '.')) and file.parent.name != '__pycache__'}
+PLACE = '/api/v2/plugins/human/'
+HUMANS, WORKFLOWS = PLACE + 'humans', PLACE + 'workflows'
 PROJECTS = {'bs4': 'beautifulsoup4'}  # packages that pip knows by another name
 
 OWN_ACTIVITY = '''
@@ -56,6 +54,7 @@ def packages(file):
     return found - sys.stdlib_module_names
 
 
+USUAL = dict(name='person', platform='linux', tasks=['ListFiles'], task_interval=1, task_count=1, task_cluster_interval=1, extra=[])
 NEEDS = {file.name: packages(file) for file in FILES}
 KNOWN = set().union(*NEEDS.values())
 
@@ -81,41 +80,41 @@ def activities():
 @pytest.fixture
 def plugin(monkeypatch, tmp_path):
     """A copy of the plugin in the working folder of a server that has none of the packages of the activities."""
-    folder = tmp_path / 'plugins' / 'human'
-    shutil.copytree(str(PLUGIN), str(folder), ignore=shutil.ignore_patterns('.git', '__pycache__', '*.tar.gz', '*.zip'))
+    folder = copy_plugin(tmp_path)
     for name in [name for name in sys.modules if name.split('.')[0] == 'plugins']:
         monkeypatch.delitem(sys.modules, name)
     for name in KNOWN:
         monkeypatch.setitem(sys.modules, name, None)
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(BaseService, '_services', {})
     yield folder
     forget('plugins')
 
 
 @pytest.fixture
-def start(plugin, aiohttp_client, caplog):
-    """Starts the plugin as the server does, with the objects of an earlier start if there are any; gives a client for its routes."""
+def start(plugin, aiohttp_client, monkeypatch, caplog):
+    """Starts Caldera with the plugin, and with the objects of an earlier start if there are any."""
     async def _start(saved=None):
         caplog.set_level(logging.INFO)
-        app, data_svc = web.Application(), DataService()
-        data_svc.ram.update(saved or {})
-        await importlib.import_module('plugins.human.hook').enable(dict(
-            app_svc=SimpleNamespace(application=app), data_svc=data_svc, auth_svc=SimpleNamespace(check_permissions=AsyncMock())))
-        return await aiohttp_client(app)
+        return await Core().start(aiohttp_client, monkeypatch, plugin.parents[1], saved)
     return _start
 
 
-async def build(client, tasks, name='person', platform='linux', task_interval=1, task_cluster_interval=1, task_count=1, extra=()):
-    """Builds a human as the page does; gives what the server answers."""
-    return await client.post('/plugin/human/api', json=dict(
-        index='build_human', name=name, platform=platform, task_interval=task_interval, task_cluster_interval=task_cluster_interval,
+async def build(core, tasks, name='person', platform='linux', task_interval=1, task_cluster_interval=1, task_count=1, extra=()):
+    """Builds a human as the page does; gives the status and what the server answers."""
+    return await core.ask('POST', HUMANS, json=dict(
+        name=name, platform=platform, task_interval=task_interval, task_cluster_interval=task_cluster_interval,
         task_count=task_count, extra=list(extra), tasks=tasks))
 
 
-async def offered(client):
-    return {entry['file']: (entry['name'], entry['description']) for entry in await (await client.get('/plugin/human/workflows')).json()}
+async def show(core, address):
+    status, answer = await core.ask('GET', address)
+    assert status == 200, answer
+    return answer
+
+
+async def offered(core):
+    return {entry['file']: (entry['name'], entry['description']) for entry in await show(core, WORKFLOWS)}
 
 
 class TestOfferedActivities:
@@ -142,10 +141,10 @@ class TestOfferedActivities:
         """What the first lines of an activity need or do is a matter of the machine where it runs. Its names may have a type."""
         (plugin / FOLDER / 'own_activity.py').write_text(text, encoding='utf-8')
         try:
-            client = await start()
+            core = await start()
         except SystemExit as e:
             pytest.fail('the activity ended the server: %s' % e)
-        assert await offered(client) == dict(activities, **{'own_activity.py': ('OwnActivity', 'An activity that somebody added')})
+        assert await offered(core) == dict(activities, **{'own_activity.py': ('OwnActivity', 'An activity that somebody added')})
 
     @pytest.mark.parametrize('text', [
         'def load(:', 'WORKFLOW_NAME = "OwnActivity"', OWN_ACTIVITY % 'PLACE = "caf\xe9"', 'WORKFLOW_NAME = "Own" + str(1)\nWORKFLOW_DESCRIPTION = "Added"',
@@ -160,8 +159,7 @@ class TestOfferedActivities:
 
     async def test_what_each_one_needs_is_said(self, start, activities, caplog):
         """On the page or in the log, each time in an entry or a line that is about this activity only."""
-        client = await start()
-        lines = [json.dumps(entry) for entry in await (await client.get('/plugin/human/workflows')).json()]
+        lines = [json.dumps(entry) for entry in await show(await start(), WORKFLOWS)]
         lines += [record.getMessage() for record in caplog.records]
         said = {}
         for file in NEEDS:
@@ -191,10 +189,9 @@ class TestOfferedActivities:
     @pytest.mark.parametrize('platform', ['linux', 'darwin', 'windows-psh'])
     async def test_they_can_be_packed(self, plugin, start, activities, platform, chosen):
         """The package holds the chosen activities and the rest of the program, and its list of requirements names what they import."""
-        client = await start()
         chosen = {file.name for file in chosen}
-        answer = await build(client, [activities[file][0] for file in chosen], platform=platform)
-        assert {entry['file'] for entry in (await answer.json() or {}).get('workflows', [])} == chosen
+        status, human = await build(await start(), [activities[file][0] for file in chosen], platform=platform)
+        assert (status, {entry['file'] for entry in human['workflows']}) == (200, chosen)
         if platform == 'windows-psh':
             with zipfile.ZipFile(str(plugin / 'payloads' / 'person.zip')) as package:
                 files = {Path(name): package.read(name) for name in package.namelist()}
@@ -210,20 +207,37 @@ class TestOfferedActivities:
 
 class TestAnswers:
 
-    async def test_a_wrong_request_gets_a_reason(self, start):
-        """Every route of the plugin answers with what was asked for, or with an error that says why not."""
-        client = await start()
-        routes = {route.resource.canonical for route in client.app.router.routes()}
-        bodies = ['', 'text', '1', '[]', '["index"]', '{}', *(json.dumps({'index': index}) for index in ('unknown', ['build_human'], None))]
-        bodies += [json.dumps({'index': name, 'tasks': ['unknown']}) for name in ('build_human', 'load_human')]
-        wrong = []
-        for request in [(method, route, body) for route in routes for method in ('GET', 'POST', 'PUT') for body in bodies]:
-            answer = await client.request(request[0], request[1], data=request[2])
-            text = await answer.text()
-            if text in ('', 'null') or answer.status == 500 and '"error"' not in text:
-                wrong.append((*request, answer.status, text))
-        assert len(routes) >= 3
-        assert wrong == []
+    async def test_every_user_gets_what_is_there(self, start, activities):
+        core, name = await start(), activities[FILES[0].name][0]
+        for number, team in enumerate(TEAMS, 1):
+            status, human = await core.ask('POST', HUMANS, team, json=dict(USUAL, name=team, tasks=[name]))
+            assert (status, human['name'], human['workflows'][0]['name']) == (200, team, name)
+            status, humans = await core.ask('GET', HUMANS, team)
+            assert (status, humans[-1], len(humans)) == (200, human, number)
+            assert (await core.ask('GET', WORKFLOWS, team))[0] == 200
+
+    async def test_a_number_can_be_a_text(self, start, activities):
+        """A slider of the page gives a text as soon as somebody has moved it."""
+        numbers = {field: value for field, value in USUAL.items() if isinstance(value, int)}
+        assert len(numbers) >= 3
+        body = dict(USUAL, tasks=[activities[FILES[0].name][0]])
+        core = await start()
+        assert await core.ask('POST', HUMANS, json=dict(body, **{field: str(value) for field, value in numbers.items()})) == await core.ask('POST', HUMANS, json=body)
+
+    async def test_a_wrong_body_gets_a_reason_and_builds_nothing(self, plugin, start):
+        core, wrong, before = await start(), {}, set((plugin / 'payloads').iterdir())
+        bodies = {text: 400 for text in ('', 'text', '{', b'\xff{}')}
+        bodies.update({json.dumps(body): 422 for body in (
+            1, None, [], ['name'], {}, dict(USUAL, index='build_human'), *(dict(USUAL, **{field: {'a': 1}}) for field in USUAL),
+            *({name: value for name, value in USUAL.items() if name != field} for field in USUAL if field != 'extra'))})
+        bodies[json.dumps(dict(USUAL, tasks=['unknown']))] = 500
+        assert len(bodies) >= 20
+        for body, expected in bodies.items():
+            status, answer = await core.ask('POST', HUMANS, data=body)
+            if status != expected or not answer:
+                wrong[body] = status, answer
+        assert wrong == {}
+        assert (await show(core, HUMANS), set((plugin / 'payloads').iterdir())) == ([], before)
 
 
 class TestStoredAgain:
@@ -231,28 +245,29 @@ class TestStoredAgain:
 
     async def test_a_second_human_of_a_name(self, start, activities):
         """The page makes the command that starts a human from this answer."""
-        client = await start()
+        core = await start()
         first, second = [name for name, _ in activities.values()][:2]
-        assert (await build(client, [first], extra=['echo first'])).status == 200
-        human = await (await build(client, [second], platform='windows-psh', task_interval=99, task_cluster_interval=98, task_count=97)).json()
+        assert (await build(core, [first], extra=['echo first']))[0] == 200
+        _, human = await build(core, [second], platform='windows-psh', task_interval=99, task_cluster_interval=98, task_count=97)
         assert [workflow['name'] for workflow in human.pop('workflows')] == [second]
         assert human == dict(name='person', platform='windows-psh', task_interval=99, task_cluster_interval=98, tasks_per_cluster=97, extra=[])
-        assert [entry['platform'] for entry in await (await client.get('/plugin/human/humans')).json()] == ['windows-psh']
+        assert [entry['platform'] for entry in await show(core, HUMANS)] == ['windows-psh']
 
     async def test_a_changed_activity_after_a_restart(self, plugin, start, activities):
         """The new text and file count, also for a human that was built before."""
         own = plugin / FOLDER / 'own_activity.py'
         own.write_text(OWN_ACTIVITY % '', encoding='utf-8')
-        assert (await build(await start(), ['OwnActivity'])).status == 200
-        saved = pickle.dumps(BaseService.get_service('data_svc').ram)
+        core = await start()
+        assert (await build(core, ['OwnActivity']))[0] == 200
+        saved = pickle.dumps(core.services['data_svc'].ram)
         own.rename(own.with_name('moved_activity.py')).write_text(OWN_ACTIVITY.replace('somebody added', 'somebody changed') % '', encoding='utf-8')
 
-        client = await start(pickle.loads(saved))
+        core = await start(pickle.loads(saved))
         changed = ('OwnActivity', 'An activity that somebody changed')
-        assert await offered(client) == dict(activities, **{'moved_activity.py': changed})
-        human, = await (await client.get('/plugin/human/humans')).json()
+        assert await offered(core) == dict(activities, **{'moved_activity.py': changed})
+        human, = await show(core, HUMANS)
         assert human['workflows'] == [dict(name=changed[0], description=changed[1], file='moved_activity.py')]
-        assert (await build(client, ['OwnActivity'])).status == 200
+        assert (await build(core, ['OwnActivity']))[0] == 200
 
     def test_every_field_is_taken_over(self, plugin):
         """Finds the kinds of objects of the plugin and their fields itself. Whoever holds the first object sees the new values."""
