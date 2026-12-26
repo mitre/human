@@ -19,8 +19,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import aiohttp_jinja2
-import jinja2
 import pytest
 from aiohttp import web
 
@@ -103,7 +101,6 @@ def start(plugin, aiohttp_client, caplog):
         caplog.set_level(logging.INFO)
         app, data_svc = web.Application(), DataService()
         data_svc.ram.update(saved or {})
-        aiohttp_jinja2.setup(app, loader=jinja2.FileSystemLoader(str(plugin / 'templates')))
         await importlib.import_module('plugins.human.hook').enable(dict(
             app_svc=SimpleNamespace(application=app), data_svc=data_svc, auth_svc=SimpleNamespace(check_permissions=AsyncMock())))
         return await aiohttp_client(app)
@@ -225,7 +222,7 @@ class TestAnswers:
             text = await answer.text()
             if text in ('', 'null') or answer.status == 500 and '"error"' not in text:
                 wrong.append((*request, answer.status, text))
-        assert len(routes) >= 5
+        assert len(routes) >= 3
         assert wrong == []
 
 

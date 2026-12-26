@@ -4,7 +4,7 @@ from plugins.human.app.human_svc import HumanService
 
 name = 'Human'
 description = 'Emulate human behavior on a system'
-address = '/plugin/human/gui'
+address = None
 access = BaseWorld.Access.APP
 
 
@@ -15,8 +15,6 @@ async def enable(services):
     human_svc = HumanService(services=services)
     await human_svc.load_available_workflows()
     human_api = HumanApi(services=services, human_svc=human_svc)
-    app.router.add_route('GET', '/plugin/human/gui', human_api.splash)
     app.router.add_route('POST', '/plugin/human/api', human_api.rest_api)
     app.router.add_route('GET', '/plugin/human/workflows', human_api.human_workflows)
     app.router.add_route('GET', '/plugin/human/humans', human_api.human_humans)
-    app.router.add_static('/human', 'plugins/human/static', append_version=True)

@@ -1,4 +1,4 @@
-from aiohttp_jinja2 import template, web
+from aiohttp import web
 
 from app.service.auth_svc import for_all_public_methods, check_authorization
 
@@ -10,10 +10,6 @@ class HumanApi:
         self.auth_svc = services.get('auth_svc')
         self.data_svc = services.get('data_svc')
         self.human_svc = human_svc
-
-    @template('human.html')
-    async def splash(self, request):
-        return dict()
 
     async def human_workflows(self, request):
         return web.json_response([w.display for w in await self.data_svc.locate('workflows')])

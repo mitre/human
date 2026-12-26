@@ -18,10 +18,9 @@ from plugins.human.app.c_human import Human
 
 PLUGIN = Path(__file__).resolve().parents[1]
 PROGRAM = PLUGIN / 'pyhuman'
-PAGES = [str(file.relative_to(PLUGIN)) for file in sorted(PLUGIN.rglob('*')) if file.suffix in ('.vue', '.html')
-         and 'commandBlock' in file.read_text(encoding='utf-8')]
+PAGES = [str(file.relative_to(PLUGIN)) for file in sorted(PLUGIN.rglob('*.vue')) if 'commandBlock' in file.read_text(encoding='utf-8')]
 SYSTEMS = [(page, system) for page in PAGES
-           for system in re.findall(r'option[ (]value="([\w-]+)"', (PLUGIN / page).read_text(encoding='utf-8'))]
+           for system in re.findall(r'option\(value="([\w-]+)"', (PLUGIN / page).read_text(encoding='utf-8'))]
 
 SERVER = 'http://caldera:8888'
 
@@ -30,9 +29,9 @@ PAGE = r"""
 const [page, serverIp, ...answers] = process.argv.slice(1).map((text, at) => (at < 2 ? text : JSON.parse(text)));
 const source = require('fs').readFileSync(page, 'utf8');
 const script = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1]
-  .replace(/^import .*$/gm, '').replace('export default', 'return').replace(/^\s*function (\w+)\(\)/, 'return $1(); function $1()');
-const component = new Function('toast', 'apiV2', script)(() => {}, async () => answers.shift());
-const shown = { ...component, ...component.methods, ...component.data?.(), serverIp, $api: { post: async () => ({ data: answers.shift() }) } };
+  .replace(/^import .*$/gm, '').replace('export default', 'return');
+const component = new Function('toast', script)(() => {});
+const shown = { ...component.methods, ...component.data(), serverIp, $api: { post: async () => ({ data: answers.shift() }) } };
 // A field with a list shows nothing when an entry is chosen before it is in the list
 const fields = [...source.matchAll(/model="(\w+)"(?:(?!model=)[\s\S])*?for="\(\w+, index\) in (\w+)"/g)];
 if (!fields.length) console.error('no field with a list is found');
@@ -168,7 +167,7 @@ needs_node = pytest.mark.skipif(not shutil.which('node'), reason='needs node')
 
 
 def test_subjects_are_found():
-    assert len(PAGES) >= 2
+    assert len(PAGES) >= 1
     assert {page: {system for on, system in SYSTEMS if on == page} for page in PAGES} == {page: set(SHELLS) for page in PAGES}
 
 
