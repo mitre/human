@@ -10,7 +10,6 @@ import io
 import json
 import logging
 import pickle
-import pkgutil
 import shutil
 import sys
 import tarfile
@@ -260,8 +259,8 @@ class TestStoredAgain:
 
     def test_every_field_is_taken_over(self, plugin):
         """Finds the kinds of objects of the plugin and their fields itself. Whoever holds the first object sees the new values."""
-        package = importlib.import_module('plugins.human.app')
-        modules = [importlib.import_module('%s.%s' % (package.__name__, module.name)) for module in pkgutil.iter_modules(package.__path__)]
+        files = [file.relative_to(plugin).with_suffix('') for file in (plugin / 'app').rglob('*.py')]
+        modules = [importlib.import_module('.'.join(('plugins', 'human', *file.parts))) for file in files]
         kinds = [kind for module in modules for _, kind in inspect.getmembers(module, inspect.isclass)
                  if issubclass(kind, BaseObject) and kind.__module__ == module.__name__]
         changed = []

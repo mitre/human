@@ -23,13 +23,15 @@ PAGES = [str(file.relative_to(PLUGIN)) for file in sorted(PLUGIN.rglob('*')) if 
 SYSTEMS = [(page, system) for page in PAGES
            for system in re.findall(r'option[ (]value="([\w-]+)"', (PLUGIN / page).read_text(encoding='utf-8'))]
 
+SERVER = 'http://caldera:8888'
+
 # Stands in for the browser: the page has one human, and it is chosen
 RUN = r"""
-const [page, human] = process.argv.slice(1);
+const [page, human, serverIp] = process.argv.slice(1);
 const script = [...require('fs').readFileSync(page, 'utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1]
   .replace(/^import .*$/gm, '').replace('export default', 'return').replace(/^\s*function (\w+)\(\)/, 'return $1(); function $1()');
 const component = new Function(script)();
-const shown = { ...component, ...component.methods, ...component.data?.(), humans: [JSON.parse(human)], selectedHuman: 0, serverIp: 'http://caldera:8888' };
+const shown = { ...component, ...component.methods, ...component.data?.(), humans: [JSON.parse(human)], selectedHuman: 0, serverIp };
 shown.renderCommandBlock();
 console.log(shown.commandBlock);
 """
@@ -49,24 +51,39 @@ def split_sh(command):
 
 
 def split_powershell(command):
-    """The words of each program that PowerShell starts. Start-Process hands over one text, which the program splits itself."""
-    words = re.compile(r'''\s*(?:([;,()])|"((?:[^"`]|`.|"")*)"|'((?:[^']|\'\')*)'|((?:[^\s;,()"'`]|`.|"(?:[^"`]|`.|"")*"|'[^']*')+))''')
-    programs, at, command = [[]], 0, command.strip()
+    """The words of each program that PowerShell starts. Start-Process hands over one text, which the program splits itself.
+    Not read: what PowerShell works out, such as $server + '/file'."""
+    pieces = re.compile(r"""(\s+)|([;,()])|"((?:[^"`]|`.|"")*)"|'((?:[^']|'')*)'|((?:[^\s;,()"'`]|`.)+)""", re.DOTALL)
+    programs, variables, at, depth, apart = [[]], {}, 0, 0, True
+
+    def value(text):  # only the double quote puts in the value of a variable
+        return re.sub(r'`(.)|"(")|\$(\w+)', lambda found: found[1] or found[2] or variables.get(found[3], found[0]), text)
+
     while at < len(command):
-        found = words.match(command, at)
+        found = pieces.match(command, at)
         assert found, 'a quote is not closed: ' + command[at:]
-        at, (sign, double, single, bare) = found.end(), found.groups()
-        if sign == ';':
-            programs.append([])
-        elif double is not None:
-            programs[-1].append(re.sub(r'`(.)|"(")', r'\1\2', double))
-        elif not sign:
-            programs[-1].append(single.replace("''", "'") if single is not None else bare)
+        at, (space, sign, double, single, bare) = found.end(), found.groups()
+        if space or sign:
+            depth += {'(': 1, ')': -1}.get(sign, 0)
+            assert depth >= 0 and not (sign == ';' and depth), 'the brackets do not fit before: ' + command[at:]
+            if sign == ';':
+                programs.append([])
+        else:
+            text = value(double) if double is not None else single.replace("''", "'") if single is not None else re.sub('`(.)', r'\1', bare)
+            text = variables.get(text[1:], text) if apart and bare and text[0] == '$' else text
+            programs[-1][len(programs[-1]) if apart else -1:] = [text if apart else programs[-1][-1] + text]
+            assigned = re.fullmatch(r'\$(\w+)=(.*)', programs[-1][0], re.DOTALL)
+            if assigned:
+                variables[assigned[1]] = assigned[2]
+        apart = bool(space or sign)
+    assert not depth, 'a bracket is not closed'
     return [_started(words) if words[:1] == ['Start-Process'] else words for words in programs]
 
 
 def _started(words):
-    given = dict(zip(words[1:], words[2:]))
+    words = [word for word in words[1:] if word not in ('-Wait', '-NoNewWindow')]  # these two take no value
+    given = dict(zip(words[::2], words[1::2]))
+    assert len(words) == 4 and set(given) == {'-FilePath', '-ArgumentList'}, 'Start-Process cannot read this: %s' % words
     # As a Windows program does: only the double quote groups words, and a backslash before it takes its meaning away
     parts = re.findall(r'(?:\\"|"(?:\\"|[^"])*(?:"|$)|[^\s"])+', given['-ArgumentList'])
     return [given['-FilePath'], *(re.sub(r'(\\?)"', lambda quote: '"' if quote[1] else '', part) for part in parts)]
@@ -100,14 +117,20 @@ def read_options(words, monkeypatch):
 
 def check(page, system, monkeypatch, name='person', extra=()):
     human = Human(name=name, platform=system, task_interval=11, task_cluster_interval=12, tasks_per_cluster=13, extra=list(extra), workflows=[])
-    done = subprocess.run(['node', '-e', RUN, str(PLUGIN / page), json.dumps(human.display)], capture_output=True, text=True, timeout=60)
+    done = subprocess.run(['node', '-e', RUN, str(PLUGIN / page), json.dumps(human.display), SERVER], capture_output=True, text=True, timeout=60)
     assert done.stderr == ''
-    programs = [[re.sub(r'[\\/]+', '/', word) for word in words] for words in SHELLS[system](done.stdout)]
+    split = SHELLS[system](done.stdout.strip())
+    if not re.search(r'[\s"\']', ''.join([name, *extra])):  # then a quote or a space in a word is a quote in the wrong place
+        assert [word for words in split for word in words if re.search(r'[\s"\']', word)] == []
+    assert any(word.startswith(SERVER + '/') for words in split for word in words), 'the server is not asked'
+    programs = [[re.sub(r'[\\/]+', '/', word) for word in words] for words in split]
     named = {re.sub(r'^(file:|\$pwd/|\./)', '', word) for words in programs for word in words if any(part in word for part in name.split())}
     assert named - files(name, system) == set()
+    assert [words[1:] for words in programs if words[0].lstrip('./') in [name + '/' + pip for pip in MADE if 'pip' in pip]] == [
+        ['install', '-r', name + '/requirements.txt']]
     last = programs[-1]
     assert (last[0].lstrip('./'), last[1]) in [('%s/%s' % (name, python), name + '/human.py') for python in MADE if 'python' in python]
-    assert read_options(SHELLS[system](done.stdout)[-1][1:], monkeypatch) == dict(
+    assert read_options(split[-1][1:], monkeypatch) == dict(
         clustersize=13, taskinterval=11, taskgroupinterval=12, extra=list(extra))
 
 
@@ -122,7 +145,7 @@ def test_subjects_are_found():
 @needs_node
 @pytest.mark.parametrize('page, system', SYSTEMS)
 def test_every_word_of_the_command_is_right(page, system, monkeypatch):
-    """The command names only files that are there, and human.py understands its options."""
+    """No quote is in the wrong place, only files that are there are named, and pip and human.py get the words that they understand."""
     check(page, system, monkeypatch)
 
 
