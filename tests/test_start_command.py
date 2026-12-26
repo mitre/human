@@ -25,16 +25,37 @@ SYSTEMS = [(page, system) for page in PAGES
 
 SERVER = 'http://caldera:8888'
 
-# Stands in for the browser: the page has one human, and it is chosen
-RUN = r"""
-const [page, human, serverIp] = process.argv.slice(1);
+# Stands in for the browser: the script of the page, with the answers of the server
+PAGE = r"""
+const [page, serverIp, ...answers] = process.argv.slice(1).map((text, at) => (at < 2 ? text : JSON.parse(text)));
 const script = [...require('fs').readFileSync(page, 'utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1]
   .replace(/^import .*$/gm, '').replace('export default', 'return').replace(/^\s*function (\w+)\(\)/, 'return $1(); function $1()');
-const component = new Function(script)();
-const shown = { ...component, ...component.methods, ...component.data?.(), humans: [JSON.parse(human)], selectedHuman: 0, serverIp };
-shown.renderCommandBlock();
+const component = new Function('toast', 'apiV2', script)(() => {}, async () => answers.shift());
+const shown = { ...component, ...component.methods, ...component.data?.(), serverIp, $api: { post: async () => ({ data: answers.shift() }) } };
+"""
+# There is one human, and it is chosen
+CHOOSE = PAGE + r"""
+Object.assign(shown, { humans: answers, selectedHuman: 0 }).renderCommandBlock();
 console.log(shown.commandBlock);
 """
+# Builds one human after the other. The page makes the command again only when another entry is chosen.
+BUILD = PAGE + r"""
+(async () => {
+  while (answers.length) {
+    const before = shown.selectedHuman;
+    Object.assign(shown, { humanName: 'any', selectedPlatform: 'linux', selectedWorkflows: ['any'] }).generateHuman2();
+    await new Promise((done) => setTimeout(done));
+    if (shown.selectedHuman !== before) shown.renderCommandBlock();
+  }
+  console.log(JSON.stringify([shown.humans, shown.commandBlock]));
+})();
+"""
+
+
+def run_page(code, page, *humans):
+    done = subprocess.run(['node', '-e', code, str(PLUGIN / page), SERVER, *map(json.dumps, humans)], capture_output=True, text=True, timeout=60)
+    assert done.stderr == ''
+    return done.stdout.rstrip('\n')
 
 
 def split_sh(command):
@@ -117,9 +138,7 @@ def read_options(words, monkeypatch):
 
 def check(page, system, monkeypatch, name='person', extra=()):
     human = Human(name=name, platform=system, task_interval=11, task_cluster_interval=12, tasks_per_cluster=13, extra=list(extra), workflows=[])
-    done = subprocess.run(['node', '-e', RUN, str(PLUGIN / page), json.dumps(human.display), SERVER], capture_output=True, text=True, timeout=60)
-    assert done.stderr == ''
-    split = SHELLS[system](done.stdout.strip())
+    split = SHELLS[system](run_page(CHOOSE, page, human.display).strip())
     if not re.search(r'[\s"\']', ''.join([name, *extra])):  # then a quote or a space in a word is a quote in the wrong place
         assert [word for words in split for word in words if re.search(r'[\s"\']', word)] == []
     assert any(word.startswith(SERVER + '/') for words in split for word in words), 'the server is not asked'
@@ -156,3 +175,15 @@ def test_every_word_of_the_command_is_right(page, system, monkeypatch):
                  if system == 'windows-psh' else []) for page, system in SYSTEMS])
 def test_quotes_keep_words_together(page, system, human, monkeypatch):
     check(page, system, monkeypatch, **human)
+
+
+@needs_node
+@pytest.mark.parametrize('names', ['aa', 'ab', 'aba', 'abb'])
+@pytest.mark.parametrize('page', PAGES)
+def test_page_lists_what_the_server_keeps(page, names):
+    """After each build the page has the entries that a reload would bring, and shows the command of the human that was just built."""
+    kept, answers = dict(humans=[]), []
+    for number, (name, system) in enumerate(zip(names, reversed(SHELLS))):
+        human = Human(name=name, platform=system, task_interval=number, task_cluster_interval=1, tasks_per_cluster=1, extra=[], workflows=[])
+        answers.append(human.store(kept).display)
+    assert json.loads(run_page(BUILD, page, *answers)) == [[human.display for human in kept['humans']], run_page(CHOOSE, page, answers[-1])]

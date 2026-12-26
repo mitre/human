@@ -271,8 +271,11 @@ export default {
       this.$api
         .post("/plugin/human/api", payload)
         .then((response) => {
-          this.humans.push(response.data);
-          this.selectedHuman = this.humans.length - 1;
+          // The server keeps one human of a name, so a new one takes the place of the old one
+          const place = this.humans.findIndex((human) => human.name === response.data.name);
+          this.selectedHuman = place < 0 ? this.humans.length : place;
+          this.humans[this.selectedHuman] = response.data;
+          this.renderCommandBlock(); // the choice may be the same as before
           this.humanName = "";
           this.selectedPlatform = "";
           this.selectedWorkflows = [];
