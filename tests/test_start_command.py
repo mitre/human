@@ -28,10 +28,21 @@ SERVER = 'http://caldera:8888'
 # Stands in for the browser: the script of the page, with the answers of the server
 PAGE = r"""
 const [page, serverIp, ...answers] = process.argv.slice(1).map((text, at) => (at < 2 ? text : JSON.parse(text)));
-const script = [...require('fs').readFileSync(page, 'utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1]
+const source = require('fs').readFileSync(page, 'utf8');
+const script = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1]
   .replace(/^import .*$/gm, '').replace('export default', 'return').replace(/^\s*function (\w+)\(\)/, 'return $1(); function $1()');
 const component = new Function('toast', 'apiV2', script)(() => {}, async () => answers.shift());
 const shown = { ...component, ...component.methods, ...component.data?.(), serverIp, $api: { post: async () => ({ data: answers.shift() }) } };
+// A field with a list shows nothing when an entry is chosen before it is in the list
+const fields = [...source.matchAll(/model="(\w+)"(?:(?!model=)[\s\S])*?for="\(\w+, index\) in (\w+)"/g)];
+if (!fields.length) console.error('no field with a list is found');
+for (const [, field, list] of fields) {
+  let chosen = shown[field];
+  Object.defineProperty(shown, field, { enumerable: true, get: () => chosen, set: (at) => {
+    if (at !== -1 && !(at in shown[list])) console.error(`${field}: ${at} is chosen before it is in ${list}`);
+    chosen = at;
+  } });
+}
 """
 # There is one human, and it is chosen
 CHOOSE = PAGE + r"""
@@ -181,7 +192,8 @@ def test_quotes_keep_words_together(page, system, human, monkeypatch):
 @pytest.mark.parametrize('names', ['aa', 'ab', 'aba', 'abb'])
 @pytest.mark.parametrize('page', PAGES)
 def test_page_lists_what_the_server_keeps(page, names):
-    """After each build the page has the entries that a reload would bring, and shows the command of the human that was just built."""
+    """After each build the page has the entries that a reload would bring, and shows the command of the human that was just built.
+    run_page refuses an entry that is chosen before it is in its list."""
     kept, answers = dict(humans=[]), []
     for number, (name, system) in enumerate(zip(names, reversed(SHELLS))):
         human = Human(name=name, platform=system, task_interval=number, task_cluster_interval=1, tasks_per_cluster=1, extra=[], workflows=[])

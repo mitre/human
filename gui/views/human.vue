@@ -273,8 +273,9 @@ export default {
         .then((response) => {
           // The server keeps one human of a name, so a new one takes the place of the old one
           const place = this.humans.findIndex((human) => human.name === response.data.name);
-          this.selectedHuman = place < 0 ? this.humans.length : place;
-          this.humans[this.selectedHuman] = response.data;
+          const at = place < 0 ? this.humans.length : place;
+          this.humans[at] = response.data;
+          this.selectedHuman = at; // only now: the field cannot show an entry that is not in the list yet
           this.renderCommandBlock(); // the choice may be the same as before
           this.humanName = "";
           this.selectedPlatform = "";
