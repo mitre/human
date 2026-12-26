@@ -5,13 +5,17 @@ These tests need Caldera: run them from its folder, with the plugin in plugins/h
 """
 import ast
 import importlib
+import inspect
 import io
 import json
 import logging
+import pickle
+import pkgutil
 import shutil
 import sys
 import tarfile
 import zipfile
+from collections import defaultdict
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -22,6 +26,7 @@ import pytest
 from aiohttp import web
 
 from app.service.data_svc import DataService
+from app.utility.base_object import BaseObject
 from app.utility.base_service import BaseService
 from stop_at_every_line import stand_ins
 
@@ -94,15 +99,23 @@ def plugin(monkeypatch, tmp_path):
 
 @pytest.fixture
 def start(plugin, aiohttp_client, caplog):
-    """Starts the plugin as the server does; gives a client for its routes."""
-    async def _start():
+    """Starts the plugin as the server does, with the objects of an earlier start if there are any; gives a client for its routes."""
+    async def _start(saved=None):
         caplog.set_level(logging.INFO)
-        app = web.Application()
+        app, data_svc = web.Application(), DataService()
+        data_svc.ram.update(saved or {})
         aiohttp_jinja2.setup(app, loader=jinja2.FileSystemLoader(str(plugin / 'templates')))
         await importlib.import_module('plugins.human.hook').enable(dict(
-            app_svc=SimpleNamespace(application=app), data_svc=DataService(), auth_svc=SimpleNamespace(check_permissions=AsyncMock())))
+            app_svc=SimpleNamespace(application=app), data_svc=data_svc, auth_svc=SimpleNamespace(check_permissions=AsyncMock())))
         return await aiohttp_client(app)
     return _start
+
+
+async def build(client, tasks, name='person', platform='linux', task_interval=1, task_cluster_interval=1, task_count=1, extra=()):
+    """Builds a human as the page does; gives what the server answers."""
+    return await client.post('/plugin/human/api', json=dict(
+        index='build_human', name=name, platform=platform, task_interval=task_interval, task_cluster_interval=task_cluster_interval,
+        task_count=task_count, extra=list(extra), tasks=tasks))
 
 
 async def offered(client):
@@ -184,9 +197,7 @@ class TestOfferedActivities:
         """The package holds the chosen activities and the rest of the program, and its list of requirements names what they import."""
         client = await start()
         chosen = {file.name for file in chosen}
-        answer = await client.post('/plugin/human/api', json=dict(
-            index='build_human', name='person', platform=platform, task_interval=1, task_cluster_interval=1, task_count=1, extra=[],
-            tasks=[activities[file][0] for file in chosen]))
+        answer = await build(client, [activities[file][0] for file in chosen], platform=platform)
         assert {entry['file'] for entry in (await answer.json() or {}).get('workflows', [])} == chosen
         if platform == 'windows-psh':
             with zipfile.ZipFile(str(plugin / 'payloads' / 'person.zip')) as package:
@@ -217,3 +228,54 @@ class TestAnswers:
                 wrong.append((*request, answer.status, text))
         assert len(routes) >= 5
         assert wrong == []
+
+
+class TestStoredAgain:
+    """What is stored under a name that is taken replaces what was stored there before."""
+
+    async def test_a_second_human_of_a_name(self, start, activities):
+        """The page makes the command that starts a human from this answer."""
+        client = await start()
+        first, second = [name for name, _ in activities.values()][:2]
+        assert (await build(client, [first], extra=['echo first'])).status == 200
+        human = await (await build(client, [second], platform='windows-psh', task_interval=99, task_cluster_interval=98, task_count=97)).json()
+        assert [workflow['name'] for workflow in human.pop('workflows')] == [second]
+        assert human == dict(name='person', platform='windows-psh', task_interval=99, task_cluster_interval=98, tasks_per_cluster=97, extra=[])
+        assert [entry['platform'] for entry in await (await client.get('/plugin/human/humans')).json()] == ['windows-psh']
+
+    async def test_a_changed_activity_after_a_restart(self, plugin, start, activities):
+        """The new text and file count, also for a human that was built before."""
+        own = plugin / FOLDER / 'own_activity.py'
+        own.write_text(OWN_ACTIVITY % '', encoding='utf-8')
+        assert (await build(await start(), ['OwnActivity'])).status == 200
+        saved = pickle.dumps(BaseService.get_service('data_svc').ram)
+        own.rename(own.with_name('moved_activity.py')).write_text(OWN_ACTIVITY.replace('somebody added', 'somebody changed') % '', encoding='utf-8')
+
+        client = await start(pickle.loads(saved))
+        changed = ('OwnActivity', 'An activity that somebody changed')
+        assert await offered(client) == dict(activities, **{'moved_activity.py': changed})
+        human, = await (await client.get('/plugin/human/humans')).json()
+        assert human['workflows'] == [dict(name=changed[0], description=changed[1], file='moved_activity.py')]
+        assert (await build(client, ['OwnActivity'])).status == 200
+
+    def test_every_field_is_taken_over(self, plugin):
+        """Finds the kinds of objects of the plugin and their fields itself. Whoever holds the first object sees the new values."""
+        package = importlib.import_module('plugins.human.app')
+        modules = [importlib.import_module('%s.%s' % (package.__name__, module.name)) for module in pkgutil.iter_modules(package.__path__)]
+        kinds = [kind for module in modules for _, kind in inspect.getmembers(module, inspect.isclass)
+                 if issubclass(kind, BaseObject) and kind.__module__ == module.__name__]
+        changed = []
+        for kind in kinds:
+            values = dict.fromkeys(inspect.signature(kind).parameters, 'first')
+            own = [field for field in values if kind(**dict(values, **{field: 'other'})).unique == kind(**values).unique]
+            ram = defaultdict(list)
+            stored = kind(**values).store(ram)
+            for value in ('second', '', 0, ['third'], []):
+                new = kind(**dict(values, **dict.fromkeys(own, value)))
+                assert new.store(ram) is stored
+                assert sum(ram.values(), []) == [stored]
+                shown = {name: field for name, field in vars(stored).items() if not name.startswith('_')}
+                assert (kind, shown) == (kind, {name: field for name, field in vars(new).items() if not name.startswith('_')})
+            changed += own
+        assert len(kinds) >= 2
+        assert len(changed) >= 8

@@ -22,4 +22,6 @@ class Workflow(BaseObject):
         if not existing:
             ram['workflows'].append(self)
             return self.retrieve(ram['workflows'], self.unique)
+        existing.update('description', self.description)
+        existing.update('file', self.file)
         return existing
