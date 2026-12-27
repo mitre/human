@@ -64,7 +64,7 @@ onMounted(async () => {});
   align-items: center;
   display: grid;
   gap: 0.75rem 1rem;
-  grid-template-columns: minmax(0, max-content) minmax(11em, 1fr);
+  grid-template-columns: minmax(0, max-content) minmax(12em, 1fr);
 }
 .fields.with-number {
   grid-template-columns: minmax(0, max-content) minmax(6em, 1fr) var(--size-field-small);
