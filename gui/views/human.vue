@@ -8,161 +8,84 @@ onMounted(async () => {});
 </script>
 
 <style scoped>
-.section-profile ul {
-  list-style-type: none;
-}
-
-.section-profile li {
-  text-align: left;
-}
-
-.row {
-  text-align: center;
-  padding: 25px;
-  border-radius: 25px;
-  width: 95%;
+/* The words beside the boxes. Where there is no room for both, the boxes go below. */
+.part {
   display: flex;
-  position: relative;
-  border: 2px solid var(--navbar-color);
+  flex-wrap: wrap;
+  gap: 2rem;
+  padding: 1.5rem 0;
 }
-
-.transparent-row {
-  margin-top: 50px;
-  text-align: center;
-  background-color: transparent;
-  background-size: cover;
-  padding: 25px;
-  width: 95%;
-  display: flex;
-  position: relative;
+.words {
+  flex: 1 1 var(--size-field);
 }
-
-.inner-row {
-  border: none;
+.words h1 {
+  font-size: var(--size-letter-title);
 }
-
-.row-simple {
-  width: 95%;
-  display: flex;
-  position: relative;
+.boxes {
+  align-content: start;
+  display: grid;
+  flex: 3 1 var(--size-read);
+  gap: 1.5rem;
 }
-
-.column {
-  flex: 50%;
-  color: var(--font-color);
-  margin: 30px;
-  max-width: 100%;
+.boxes.of-four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
-:root {
-  --default-font: "Veranda", sans-serif;
-  --theme-color: white;
-  --primary-background: black;
-  --secondary-background: #1e1e1e;
-  --section-background: #1e1e1e;
-  --font-color: white;
-  --invert-percentage: 100%;
-  --secondary-font-color: firebrick;
+.boxes.of-two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-
-.row .row-interior {
-  margin: 0;
-  padding: 0;
-  border: none;
-  background: none;
-}
-.column .column-interior {
+.human-box {
   background-color: black;
-  padding: 25px;
   border-radius: 25px;
-  margin-bottom: 0;
-  margin-top: 0;
+  padding: 1.5rem;
 }
 
-.human-box h4 {
-  font-size: 20px;
-  text-align: left;
+/* The number of a step stands below its words */
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  justify-content: space-between;
 }
-
-.human-basic hr {
-  opacity: 0.25;
-}
-
-.human-box hr {
-  margin: 30px 0;
-}
-
-.human-box table {
-  width: 100%;
-}
-
-.human-box table p {
-  font-family: var(--default-font);
-  font-size: 14px;
-  font-weight: 700;
-}
-.human-box input[type="text"] {
-  width: 100%;
-  margin-top: 0;
-}
-.human-box select {
-  width: 100%;
-}
-
-.human-box ul {
-  padding-inline-start: 20px;
-}
-.human-box input[type="number"] {
-  position: relative;
-  width: 50px;
-  padding: 0;
-  margin: 0;
-}
-
-.human-box input[type="range"] ::before {
-  display: none;
-}
-
-.human-header-list {
-  list-style-position: inside;
-  text-align: center;
-  display: inline-block;
-}
-.install-container {
-  position: relative;
-}
-.install-container .background-text {
-  position: absolute;
-  color: #f1f1f1;
-  font-size: 40px;
-  bottom: 10px;
+.step .digit {
+  font-size: 2.5rem;
+  line-height: 1;
   opacity: 30%;
 }
 
-.install-container span {
-  font-size: 14px;
-  line-height: 22px;
+.human-box h2 {
+  font-size: 1.25rem;
+  margin-bottom: 0.5rem;
+}
+.human-box hr {
+  margin: 1.5rem 0;
+}
+/* A label, a slider and its number, or a label and a wide field */
+.fields {
+  align-items: center;
+  display: grid;
+  gap: 0.75rem 1rem;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+.fields.with-number {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) var(--size-field-small);
+}
+.fields input[type="range"] {
+  width: 100%;
+}
+.checkbox {
+  align-items: baseline;
+  display: flex;
+  gap: 0.5rem;
+  line-height: 1.5;
 }
 
-.duk-table-icon img {
-  margin: 0;
+/* A name can be long, without a space */
+.words h1,
+code {
+  overflow-wrap: anywhere;
 }
-
-#command-button {
-  display: inline-block;
-  background-color: black;
-  color: var(--font-color);
-  height: 25px;
-  width: 50%;
-  border: none;
-  margin: 5px;
-  cursor: pointer;
-}
-
-.delete-command {
-  flex: 10%;
-  color: red;
-  cursor: pointer;
-  font-size: 22px;
+code {
+  display: block;
 }
 </style>
 
@@ -420,119 +343,83 @@ export default {
 
 <template lang="pug">
 div
-  #human-section-1.section-profile
-    .row
-      .column.section-border(style="flex: 25%; text-align: left; padding: 15px")
-        h1(style="font-size: 70px; margin-top: -20px") Human
-        h2 emulate human behavior
-        p This plugin allows you to design a human that will emulate user behavior on an endpoint. Use the following instructions to build and deploy your own human.
-        br
-      .column(style="flex: 75%; margin-right: -25px; align-items: stretch; display: flex;")
-        .row.row-interior.install-list
-          .column.column-interior.install-container(style="text-align: left; flex: 25%")
-            .background-text 1
-            span Install Python3 on the target workstation
+  .part
+    .words
+      h1 Human
+      p emulate human behavior
+      p This plugin allows you to design a human that will emulate user behavior on an endpoint. Use the following instructions to build and deploy your own human.
+    .boxes.of-four
+      .human-box.step
+        span Install Python3 on the target workstation
+        .digit 1
+      .human-box.step
+        span Install Python3 Virtualenv on the target workstation
+        .digit 2
+      .human-box.step
+        span Install Chrome on the target workstation
+        .digit 3
+      .human-box.step
+        span Build a human below and run the download cradle on the target workstation
+        .digit 4
 
-          .column.column-interior.install-container(style="text-align: left; flex: 25%")
-            .background-text 2
-            span Install Python3 Virtualenv on the target workstation
-
-          .column.column-interior.install-container(style="text-align: left; flex: 25%")
-            .background-text 3
-            span Install Chrome on the target workstation
-
-          .column.column-interior.install-container(style="text-align: left; flex: 25%")
-            .background-text 4
-            span Build a human below and run the download cradle on the target workstation
-
-  #human-section-2.section-profile.human-basic
-    .row
-      .topright.duk-icon
-      .column.section-border(style="flex: 25%; text-align: left; padding: 15px")
-        h1#human-name-header(style="font-size: 70px; margin-top: -20px") {{ humans[selectedHuman] ? humans[selectedHuman].name : 'Name...' }}
-        h2 build your human
-        p Design and generate your human here, or select a pre-existing human to deploy. Use the download command to install and start your human.
-        br
-      .column(style="flex: 75%; text-align: left; margin-right: -25px;")
-        .row.row-interior
-          #behavior-options.column.column-interior.human-box
-            table
-              tr
-                td Name:
-                td
-                  input(v-model="humanName", id="human-name", type="text", placeholder="Enter human's name...")
-              tr
-                td Platform:
-                td
-                  select(v-model="selectedPlatform", id="base-platform")
-                      option(value="", disabled) Select target OS
-                      option(value="darwin") MacOS
-                      option(value="linux") Linux
-                      option(value="windows-psh") Windows (PowerShell)
-            hr
-            h4 Select your human's behaviors:
-            ul#human-tasks
-              li(v-for="workflow in workflows" :key="workflow.name")
-                input(type="checkbox", :value="workflow.name", v-model="selectedWorkflows")
-                span {{ workflow.description }}
-            hr
-            h4 Custom Commands:
-            button#append-command.command-button.atomic-button(style="width: 30%; background-color: green") Add Command
-            button#clear-commands.command-button.atomic-button(style="width: 30%; background-color: firebrick") Clear Commands
-            br
-            br
-            #input-command
-            // Place holder for appended custom commands
-            hr
-            h4 Human behavior configuration:
-            table
-              tr
-                td
-                  p Task Sleep Interval
-                td
-                  div
-                      input(v-model="sleepInterval", class="queueOption", type="range", min="5", max="50", id="human-task-interval", name="human-task-interval")
-                td
-                  input(v-model="sleepInterval", type="number", id="human-task-interval-text")
-              tr
-                td
-                  p Task Cluster Sleep Interval
-                td
-                  input(v-model="clusterSleepInterval", class="queueOption", type="range", min="5", max="1000", id="human-cluster-interval", name="human-cluster-interval")
-                td
-                  input(v-model="clusterSleepInterval", type="number", id="human-cluster-interval-text")
-              tr
-                td
-                  p Tasks per Cluster
-                td
-                  input(v-model="tasksPerCluster", class="queueOption", type="range", min="1", max="20", id="human-task-count", name="human-task-count")
-                td
-                  input(v-model="tasksPerCluster", type="number", id="human-task-count-text")
-            button#generateLayer.button-success(type="button", v-on:click="generateHuman2()", :disabled="isGenerating") Generate Human
-            #human-built
-              span#message
-          .column.column-interior.human-box(style="text-align: left")
-            table
-              tr
-                td
-                  p Caldera Server IP:
-                td
-                  input(v-model="serverIp", id="server-ip", type="text", placeholder="http://localhost:3000")
-              tr
-                td
-                  p Select existing human:
-                td
-                  select(v-model="selectedHuman", style="width: 100%; margin-left: 0")
-                    option(value=-1, disabled) Select existing human...
-                    template(v-for="(h, index) in humans")
-                      option(:value="index", :id="'human-' + h.name") {{ h.name }}
-            hr
-            .box.container
-              button.button.is-small.is-outlined.cmd-copy-button(type="button", v-if="isSecureContext", v-on:click="copyCommand()", :disabled="!commandBlock")
-                span.icon
-                  i.far.fa-lg.fa-copy
-                span Copy
-              br
-              br
-              code#delivery-commands(style="text-align: left; font-size: 14px") {{ commandBlock }}
+  .part
+    .words
+      h1#human-name-header {{ humans[selectedHuman] ? humans[selectedHuman].name : 'Name...' }}
+      p build your human
+      p Design and generate your human here, or select a pre-existing human to deploy. Use the download command to install and start your human.
+    .boxes.of-two
+      #behavior-options.human-box
+        .fields
+          label(for="human-name") Name:
+          input#human-name.input.is-small(v-model="humanName", type="text", placeholder="Enter human's name...")
+          label(for="base-platform") Platform:
+          .select.is-small.is-fullwidth
+            select#base-platform(v-model="selectedPlatform")
+              option(value="", disabled) Select target OS
+              option(value="darwin") MacOS
+              option(value="linux") Linux
+              option(value="windows-psh") Windows (PowerShell)
+        hr
+        h2 Select your human's behaviors:
+        ul#human-tasks
+          li(v-for="workflow in workflows" :key="workflow.name")
+            label.checkbox
+              input(type="checkbox", :value="workflow.name", v-model="selectedWorkflows")
+              span {{ workflow.description }}
+        hr
+        h2 Custom Commands:
+        .buttons
+          button#append-command.button.is-small(type="button") Add Command
+          button#clear-commands.button.is-small(type="button") Clear Commands
+        #input-command
+        // Place holder for appended custom commands
+        hr
+        h2 Human behavior configuration:
+        .fields.with-number
+          label(for="human-task-interval") Task Sleep Interval
+          input#human-task-interval(v-model="sleepInterval", type="range", min="5", max="50", name="human-task-interval")
+          input#human-task-interval-text.input.is-small(v-model="sleepInterval", type="number", aria-label="Task Sleep Interval")
+          label(for="human-cluster-interval") Task Cluster Sleep Interval
+          input#human-cluster-interval(v-model="clusterSleepInterval", type="range", min="5", max="1000", name="human-cluster-interval")
+          input#human-cluster-interval-text.input.is-small(v-model="clusterSleepInterval", type="number", aria-label="Task Cluster Sleep Interval")
+          label(for="human-task-count") Tasks per Cluster
+          input#human-task-count(v-model="tasksPerCluster", type="range", min="1", max="20", name="human-task-count")
+          input#human-task-count-text.input.is-small(v-model="tasksPerCluster", type="number", aria-label="Tasks per Cluster")
+        button#generateLayer.button.is-primary.is-small.is-fullwidth.mt-5(type="button", v-on:click="generateHuman2()", :disabled="isGenerating") Generate Human
+      .human-box
+        .fields
+          label(for="server-ip") Caldera Server IP:
+          input#server-ip.input.is-small(v-model="serverIp", type="text", placeholder="http://localhost:3000")
+          label(for="existing-human") Select existing human:
+          .select.is-small.is-fullwidth
+            select#existing-human(v-model="selectedHuman")
+              option(value=-1, disabled) Select existing human...
+              option(v-for="(h, index) in humans", :key="h.name", :value="index") {{ h.name }}
+        hr
+        .box
+          button.button.is-small.is-outlined.cmd-copy-button.mb-4(type="button", v-if="isSecureContext", v-on:click="copyCommand()", :disabled="!commandBlock")
+            span.icon
+              font-awesome-icon(icon="far fa-copy")
+            span Copy
+          code#delivery-commands(v-show="commandBlock") {{ commandBlock }}
 </template>
