@@ -36,6 +36,29 @@ def _inside(tags, place):
     return list(itertools.takewhile(lambda entry: entry[0] > tags[place][0], tags[place + 1:]))
 
 
+def _mouse_only(tags):
+    """What the clicks do that no key can do instead."""
+    missed = []
+    for place, (_, tag, classes, attributes) in enumerate(tags):
+        press = _press(attributes)
+        if press is None or tag in KEYBOARD or {'href', ':href'} & set(attributes) or 'modal-background' in classes:
+            continue
+        if attributes.get('v-pressable', 'false') != 'false':
+            continue  # Magma takes care of the keys: src/utils/pressable.js
+        if any(name == 'button' and _press(others) is None for _, name, _, others in _inside(tags, place)):
+            continue  # a press of this button is a click on what is around it as well
+        presses = [attributes.get(f'@keydown.{key}.prevent') for key in ('enter', 'space')]
+        if (attributes.get('role'), attributes.get('tabindex'), *presses) != ('button', '0', press, press):
+            missed.append(press)
+    return missed
+
+
+def _still_running(code):
+    """The timers that go on after somebody has left the page: nobody ends them there by their name, or they have none."""
+    ends = ''.join(re.findall(r'(?:beforeUnmount\(\) {|onBeforeUnmount\()[^}]*', code))
+    return [name for name in re.findall(r'(?:([\w.]+) = )?setInterval\(', code) if not name or f'clearInterval({name})' not in ends]
+
+
 def test_pages_were_found():
     assert PAGES and all(len(_read(page)[1]) >= 10 for page in PAGES)
 
@@ -67,18 +90,21 @@ def test_a_window_works_with_the_keyboard(page):
 @each_page
 def test_everything_that_takes_a_click_can_be_reached_with_the_keyboard(page):
     """The Tab key skips a link without an address and every plain part of the page. The dark part around a window has the button in it."""
-    _, tags = _read(page)
-    missed = []
-    for place, (_, tag, classes, attributes) in enumerate(tags):
-        press = _press(attributes)
-        if press is None or tag in KEYBOARD or {'href', ':href'} & set(attributes) or 'modal-background' in classes:
-            continue
-        if any(name == 'button' and _press(others) is None for _, name, _, others in _inside(tags, place)):
-            continue  # a press of this button is a click on what is around it as well
-        presses = [attributes.get(f'@keydown.{key}.prevent') for key in ('enter', 'space')]
-        if (attributes.get('role'), attributes.get('tabindex'), *presses) != ('button', '0', press, press):
-            missed.append(press)
-    assert missed == []
+    assert _mouse_only(_read(page)[1]) == []
+
+
+KEYS = 'role="button" tabindex="0" @keydown.enter.prevent="go()"'
+
+
+@pytest.mark.parametrize('line, is_reached', [
+    ('button(@click="go()")', True), ('a(href="/there" @click="go()")', True), ('a(@click="go()")', False), ('.card(@click.stop="go()")', False),
+    ('.card(v-pressable @click="go()")', True), ('.card(v-pressable="canGo" @click="go()")', True), ('.card(v-pressable="false" @click="go()")', False),
+    (f'.card({KEYS} @keydown.space.prevent="go()" @click="go()")', True), (f'.card({KEYS} @click="go()")', False),
+])
+def test_what_the_keyboard_reaches_is_known(tmp_path, line, is_reached):
+    page = tmp_path / 'page.vue'
+    page.write_text(f'<template lang="pug">\n{line} Go\n</template>\n', encoding='utf-8')
+    assert _mouse_only(_read(page)[1]) == ([] if is_reached else ['go()'])
 
 
 @each_page
@@ -92,5 +118,13 @@ def test_a_button_holds_nothing_else_to_press(page):
 
 @each_page
 def test_a_repeated_question_ends_with_the_page(page):
-    code, _ = _read(page)
-    assert 'setInterval(' not in code or re.search(r'(beforeUnmount\(\) {|onBeforeUnmount\()[^}]*clearInterval\(', code)
+    assert _still_running(_read(page)[0]) == []
+
+
+@pytest.mark.parametrize('ends, running', [
+    ('clearInterval(this.one); clearInterval(two);', []), ('clearInterval(this.one);', ['two']), ('clearInterval(two); clearInterval(two);', ['this.one']),
+])
+def test_every_timer_needs_an_end_of_its_own(ends, running):
+    code = 'this.one = setInterval(ask, 3000); const two = setInterval(ask, 5000);\n'
+    assert _still_running(f'{code} beforeUnmount() {{ {ends} }}') == running == _still_running(f'{code} onBeforeUnmount(() => {{ {ends} }});')
+    assert _still_running(f'setInterval(ask, 3000); beforeUnmount() {{ {ends} }}') == ['']
