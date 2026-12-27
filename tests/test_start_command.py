@@ -72,6 +72,37 @@ const isShown = (condition) => !condition || Boolean(new Function('page', `with 
 console.log(JSON.stringify(elements.map((element) => isShown(element.match(/v-if="([^"]+)"/)))));
 """
 
+# Presses the button twice at once, and once more after the answer. That is a refusal when there is no human. Prints how many requests went out.
+PRESS = PAGE + r"""
+(async () => {
+  let sent = 0;
+  const [human] = answers;
+  console.error = () => {};
+  shown.$api.post = async () => {
+    sent += 1;
+    if (!human) throw new Error('refused');
+    return { data: human };
+  };
+  for (const atOnce of [2, 1]) {
+    for (let press = 0; press < atOnce; press += 1) Object.assign(shown, { humanName: 'any', selectedPlatform: 'linux', selectedWorkflows: ['any'] }).generateHuman2();
+    await new Promise((done) => setTimeout(done));
+  }
+  console.log(sent);
+})();
+"""
+
+# Prints what comes into the clipboard, first without a choice, then with one
+CLIPBOARD = PAGE + r"""
+(async () => {
+  const copied = [];
+  Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async (text) => copied.push(text) } } });
+  shown.copyCommand();
+  Object.assign(shown, { humans: answers, selectedHuman: 0 }).renderCommandBlock();
+  shown.copyCommand();
+  console.log(JSON.stringify([copied, shown.commandBlock]));
+})();
+"""
+
 
 def run_page(code, page, *humans):
     done = subprocess.run(['node', '-e', code, str(PLUGIN / page), SERVER, *map(json.dumps, humans)], capture_output=True, text=True, timeout=60)
@@ -217,3 +248,22 @@ def test_page_lists_what_the_server_keeps(page, names):
 def test_copy_is_offered_only_where_the_browser_allows_it(page, secure):
     offered = json.loads(run_page(COPY, page, secure))
     assert offered and set(offered) == {secure}
+
+
+@needs_node
+@pytest.mark.parametrize('is_built', [True, False], ids=['answer', 'refusal'])
+@pytest.mark.parametrize('page', PAGES)
+def test_two_quick_presses_build_one_human(page, is_built):
+    """After the answer the next press builds another one. While the page waits for it, the button is off."""
+    human = Human(name='any', platform='linux', task_interval=1, task_cluster_interval=1, tasks_per_cluster=1, extra=[], workflows=[])
+    assert run_page(PRESS, page, human.display if is_built else None) == '2'
+    assert 'v-on:click="generateHuman2()", :disabled="isGenerating"' in (PLUGIN / page).read_text(encoding='utf-8')
+
+
+@needs_node
+@pytest.mark.parametrize('page', PAGES)
+def test_only_a_command_is_copied(page):
+    human = Human(name='any', platform='linux', task_interval=1, task_cluster_interval=1, tasks_per_cluster=1, extra=[], workflows=[])
+    copied, command = json.loads(run_page(CLIPBOARD, page, human.display))
+    assert copied == [command] and command
+    assert 'v-on:click="copyCommand()", :disabled="!commandBlock"' in (PLUGIN / page).read_text(encoding='utf-8')

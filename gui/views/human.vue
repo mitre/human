@@ -185,6 +185,7 @@ export default {
       clusterSleepInterval: 500,
       tasksPerCluster: 5,
       commandBlock: "",
+      isGenerating: false,
       isSecureContext: window.isSecureContext,
     };
   },
@@ -221,6 +222,7 @@ export default {
         });
     },
     generateHuman2() {
+      if (this.isGenerating) return;
       if (!this.humanName) {
         toast({
           message: "Please enter a name for the human",
@@ -268,6 +270,7 @@ export default {
         extra: this.commands,
       };
 
+      this.isGenerating = true;
       this.$api
         .post("/api/v2/plugins/human/humans", payload)
         .then((response) => {
@@ -300,9 +303,13 @@ export default {
             pauseOnHover: true,
             duration: 2000,
           });
+        })
+        .finally(() => {
+          this.isGenerating = false;
         });
     },
     copyCommand() {
+      if (!this.commandBlock) return;
       navigator.clipboard.writeText(this.commandBlock).then(() => {
         toast({
           message: "Copied to clipboard",
@@ -489,7 +496,7 @@ div
                   input(v-model="tasksPerCluster", class="queueOption", type="range", min="1", max="20", id="human-task-count", name="human-task-count")
                 td
                   input(v-model="tasksPerCluster", type="number", id="human-task-count-text")
-            button#generateLayer.button-success(type="button", v-on:click="generateHuman2()") Generate Human
+            button#generateLayer.button-success(type="button", v-on:click="generateHuman2()", :disabled="isGenerating") Generate Human
             #human-built
               span#message
           .column.column-interior.human-box(style="text-align: left")
@@ -509,7 +516,7 @@ div
                       option(:value="index", :id="'human-' + h.name") {{ h.name }}
             hr
             .box.container
-              a.button.is-small.is-outlined.cmd-copy-button(v-if="isSecureContext", v-on:click="copyCommand()")
+              button.button.is-small.is-outlined.cmd-copy-button(type="button", v-if="isSecureContext", v-on:click="copyCommand()", :disabled="!commandBlock")
                 span.icon
                   i.far.fa-lg.fa-copy
                 span Copy
