@@ -30,6 +30,7 @@ const [page, serverIp, ...answers] = process.argv.slice(1).map((text, at) => (at
 const source = require('fs').readFileSync(page, 'utf8');
 const script = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1]
   .replace(/^import .*$/gm, '').replace('export default', 'return');
+globalThis.window = { isSecureContext: true };
 const component = new Function('toast', script)(() => {});
 const shown = { ...component.methods, ...component.data(), serverIp, $api: { post: async () => ({ data: answers.shift() }) } };
 // A field with a list shows nothing when an entry is chosen before it is in the list
@@ -59,6 +60,16 @@ BUILD = PAGE + r"""
   }
   console.log(JSON.stringify([shown.humans, shown.commandBlock]));
 })();
+"""
+
+# The elements that use the clipboard, and whether the page shows them. A browser gives the clipboard only to a page that it calls secure.
+COPY = PAGE + r"""
+[window.isSecureContext] = answers;
+Object.assign(shown, component.data());
+const copying = Object.keys(component.methods).filter((name) => String(component.methods[name]).includes('navigator.clipboard'));
+const elements = source.split('\n').filter((line) => copying.some((name) => line.includes(`="${name}(`)));
+const isShown = (condition) => !condition || Boolean(new Function('page', `with (page) return ${condition[1]}`)(shown));
+console.log(JSON.stringify(elements.map((element) => isShown(element.match(/v-if="([^"]+)"/)))));
 """
 
 
@@ -198,3 +209,11 @@ def test_page_lists_what_the_server_keeps(page, names):
         human = Human(name=name, platform=system, task_interval=number, task_cluster_interval=1, tasks_per_cluster=1, extra=[], workflows=[])
         answers.append(human.store(kept).display)
     assert json.loads(run_page(BUILD, page, *answers)) == [[human.display for human in kept['humans']], run_page(CHOOSE, page, answers[-1])]
+
+
+@needs_node
+@pytest.mark.parametrize('secure', [True, False])
+@pytest.mark.parametrize('page', PAGES)
+def test_copy_is_offered_only_where_the_browser_allows_it(page, secure):
+    offered = json.loads(run_page(COPY, page, secure))
+    assert offered and set(offered) == {secure}

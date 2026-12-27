@@ -185,6 +185,7 @@ export default {
       clusterSleepInterval: 500,
       tasksPerCluster: 5,
       commandBlock: "",
+      isSecureContext: window.isSecureContext,
     };
   },
   created() {
@@ -508,7 +509,7 @@ div
                       option(:value="index", :id="'human-' + h.name") {{ h.name }}
             hr
             .box.container
-              a.button.is-small.is-outlined.cmd-copy-button(v-on:click="copyCommand()")
+              a.button.is-small.is-outlined.cmd-copy-button(v-if="isSecureContext", v-on:click="copyCommand()")
                 span.icon
                   i.far.fa-lg.fa-copy
                 span Copy
