@@ -187,10 +187,14 @@ export default {
       commandBlock: "",
       isGenerating: false,
       isSecureContext: window.isSecureContext,
+      isLeft: false,
     };
   },
   created() {
     this.initHuman();
+  },
+  beforeUnmount() {
+    this.isLeft = true;
   },
   watch: {
     selectedHuman: "renderCommandBlock",
@@ -199,7 +203,11 @@ export default {
   methods: {
     initHuman() {
       this.serverIp = `${window.location.protocol}//${window.location.hostname}:${window.location.port}`;
-
+      this.readLists();
+    },
+    // The server may only be starting: without an answer the page asks again every five seconds, and says so once
+    readLists(isAgain = false) {
+      if (this.isLeft) return;
       this.$api
         .get("/api/v2/plugins/human/workflows")
         .then((workflows) => {
@@ -207,10 +215,14 @@ export default {
           return this.$api.get("/api/v2/plugins/human/humans");
         })
         .then((humans) => {
-          this.humans = humans.data;
+          // Somebody can have built one while the answer was on its way: it stays, and it stays chosen
+          const others = humans.data.filter(({ name }) => !this.humans.some((human) => human.name === name));
+          this.humans = [...this.humans, ...others];
         })
         .catch((error) => {
           console.error(error);
+          setTimeout(() => this.readLists(true), 5000);
+          if (isAgain) return;
           toast({
             message: "Error loading workflows",
             position: "bottom-right",

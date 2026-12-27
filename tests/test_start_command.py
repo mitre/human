@@ -105,6 +105,28 @@ CLIPBOARD = PAGE + r"""
 """
 
 
+# Opens the page with a slow server, which has some humans. Somebody builds another one before the list of them has come, and it stays chosen. Prints the
+# names in the list, the name that is chosen and the command.
+SLOW = PAGE + r"""
+(async () => {
+  const [built, kept] = answers, waiting = [], soon = () => new Promise((done) => setTimeout(done));
+  window.location = {};
+  const address = shown.serverIp;
+  shown.$api.get = (path) => (path.endsWith('/workflows') ? Promise.resolve({ data: [] }) : new Promise((give) => waiting.push(() => give({ data: kept }))));
+  shown.$api.post = async () => ({ data: built });
+  shown.initHuman();
+  shown.serverIp = address;
+  await soon();
+  Object.assign(shown, { humanName: 'any', selectedPlatform: 'linux', selectedWorkflows: ['any'] }).generateHuman2();
+  await soon();
+  waiting.forEach((answer) => answer());
+  await soon();
+  shown.renderCommandBlock();
+  console.log(JSON.stringify([shown.humans.map(({ name }) => name), shown.humans[shown.selectedHuman].name, shown.commandBlock]));
+})();
+"""
+
+
 def run_page(code, page, *humans):
     done = subprocess.run(['node', '-e', code, str(PLUGIN / page), SERVER, *map(json.dumps, humans)], capture_output=True, text=True, timeout=60)
     assert done.stderr == ''
@@ -268,3 +290,14 @@ def test_only_a_command_is_copied(page):
     copied, command = json.loads(run_page(CLIPBOARD, page, human.display))
     assert copied == [command] and command
     assert 'v-on:click="copyCommand()", :disabled="!commandBlock"' in (PLUGIN / page).read_text(encoding='utf-8')
+
+
+@needs_node
+@pytest.mark.parametrize('has_it', [False, True], ids=['asked before it was built', 'asked after'])
+@pytest.mark.parametrize('page', PAGES)
+def test_a_late_list_keeps_the_human_that_was_built(page, has_it):
+    """The list can come later than the human that somebody builds, with it or without it. It stays chosen, and the command stays the one for it."""
+    old, new = [Human(name=name, platform='linux', task_interval=1, task_cluster_interval=1, tasks_per_cluster=1, extra=[], workflows=[]).display
+                for name in ('old', 'new')]
+    names, chosen, command = json.loads(run_page(SLOW, page, new, [old, new] if has_it else [old]))
+    assert (sorted(names), chosen, command) == (['new', 'old'], 'new', run_page(CHOOSE, page, new))
