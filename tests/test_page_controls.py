@@ -26,6 +26,11 @@ def _read(page):
     return code, tags
 
 
+def _press(attributes):
+    """What a click does, also one with a modifier such as .stop. None when nobody listens to it."""
+    return next((value for name, value in attributes.items() if re.match(r'@click(\.|$)', name)), None)
+
+
 def _inside(tags, place):
     """The tags inside the one at this place."""
     return list(itertools.takewhile(lambda entry: entry[0] > tags[place][0], tags[place + 1:]))
@@ -65,13 +70,14 @@ def test_everything_that_takes_a_click_can_be_reached_with_the_keyboard(page):
     _, tags = _read(page)
     missed = []
     for place, (_, tag, classes, attributes) in enumerate(tags):
-        if '@click' not in attributes or tag in KEYBOARD or {'href', ':href'} & set(attributes) or 'modal-background' in classes:
+        press = _press(attributes)
+        if press is None or tag in KEYBOARD or {'href', ':href'} & set(attributes) or 'modal-background' in classes:
             continue
-        if any(name == 'button' and '@click' not in others for _, name, _, others in _inside(tags, place)):
+        if any(name == 'button' and _press(others) is None for _, name, _, others in _inside(tags, place)):
             continue  # a press of this button is a click on what is around it as well
         presses = [attributes.get(f'@keydown.{key}.prevent') for key in ('enter', 'space')]
-        if (attributes.get('role'), attributes.get('tabindex'), *presses) != ('button', '0', attributes['@click'], attributes['@click']):
-            missed.append(attributes['@click'])
+        if (attributes.get('role'), attributes.get('tabindex'), *presses) != ('button', '0', press, press):
+            missed.append(press)
     assert missed == []
 
 
