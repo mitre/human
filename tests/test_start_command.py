@@ -43,6 +43,7 @@ for (const [, field, list] of fields) {
     chosen = at;
   } });
 }
+Object.preventExtensions(shown); // the page draws anew only for what is in its data from the start
 """
 # There is one human, and it is chosen
 CHOOSE = PAGE + r"""
