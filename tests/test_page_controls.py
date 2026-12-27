@@ -26,6 +26,11 @@ def _read(page):
     return code, tags
 
 
+def _inside(tags, place):
+    """The tags inside the one at this place."""
+    return list(itertools.takewhile(lambda entry: entry[0] > tags[place][0], tags[place + 1:]))
+
+
 def test_pages_were_found():
     assert PAGES and all(len(_read(page)[1]) >= 10 for page in PAGES)
 
@@ -59,11 +64,10 @@ def test_everything_that_takes_a_click_can_be_reached_with_the_keyboard(page):
     """The Tab key skips a link without an address and every plain part of the page. The dark part around a window has the button in it."""
     _, tags = _read(page)
     missed = []
-    for place, (depth, tag, classes, attributes) in enumerate(tags):
+    for place, (_, tag, classes, attributes) in enumerate(tags):
         if '@click' not in attributes or tag in KEYBOARD or {'href', ':href'} & set(attributes) or 'modal-background' in classes:
             continue
-        inside = itertools.takewhile(lambda entry: entry[0] > depth, tags[place + 1:])
-        if any(name == 'button' and '@click' not in others for _, name, _, others in inside):
+        if any(name == 'button' and '@click' not in others for _, name, _, others in _inside(tags, place)):
             continue  # a press of this button is a click on what is around it as well
         presses = [attributes.get(f'@keydown.{key}.prevent') for key in ('enter', 'space')]
         if (attributes.get('role'), attributes.get('tabindex'), *presses) != ('button', '0', attributes['@click'], attributes['@click']):
@@ -75,10 +79,9 @@ def test_everything_that_takes_a_click_can_be_reached_with_the_keyboard(page):
 def test_a_button_holds_nothing_else_to_press(page):
     """One press would then do two things, or only the part in the middle would do something."""
     _, tags = _read(page)
-    for place, (depth, tag, *_) in enumerate(tags):
+    for place, (_, tag, *_) in enumerate(tags):
         if tag == 'button':
-            inside = itertools.takewhile(lambda entry: entry[0] > depth, tags[place + 1:])
-            assert [name for _, name, *_ in inside if name in (*KEYBOARD, 'a', 'label')] == []
+            assert [name for _, name, *_ in _inside(tags, place) if name in (*KEYBOARD, 'a', 'label')] == []
 
 
 @each_page
