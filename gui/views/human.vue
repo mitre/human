@@ -202,7 +202,7 @@ export default {
         task_interval: this.sleepInterval,
         task_count: this.tasksPerCluster,
         tasks: this.selectedWorkflows,
-        extra: this.commands,
+        extra: this.commands.filter((command) => command.trim()),
       };
 
       this.isGenerating = true;
@@ -389,10 +389,13 @@ div
         hr
         h2 Custom Commands:
         .buttons
-          button#append-command.button.is-small(type="button") Add Command
-          button#clear-commands.button.is-small(type="button") Clear Commands
-        #input-command
-        // Place holder for appended custom commands
+          button#append-command.button.is-small(type="button", @click="commands.push('')") Add Command
+          button#clear-commands.button.is-small(type="button", :disabled="!commands.length", @click="commands = []") Clear Commands
+        .field.has-addons(v-for="(command, index) in commands", :key="index")
+          .control.is-expanded
+            input.input.is-small(v-model="commands[index]", type="text", :aria-label="`Command ${index + 1}`", placeholder="Command")
+          .control
+            button.button.is-small(type="button", :aria-label="`Remove command ${index + 1}`", @click="commands.splice(index, 1)") Remove
         hr
         h2 Human behavior configuration:
         .fields.with-number

@@ -107,6 +107,38 @@ def test_what_the_keyboard_reaches_is_known(tmp_path, line, is_reached):
     assert _mouse_only(_read(page)[1]) == ([] if is_reached else ['go()'])
 
 
+def _idle(tags):
+    """The buttons that do nothing: no click of their own, no form that they send, and nothing around them that takes the click."""
+    idle = []
+    for place, (depth, tag, _, attributes) in enumerate(tags):
+        if tag != 'button' or _press(attributes) is not None or attributes.get('type') in ('submit', 'reset'):
+            continue
+        around, level = [], depth
+        for other in reversed(tags[:place]):
+            if other[0] < level:
+                around.append(other)
+                level = other[0]
+        in_form = 'type' not in attributes and any(name == 'form' for _, name, _, _ in around)
+        if not in_form and all(_press(others) is None for _, _, _, others in around):
+            idle.append(attributes)
+    return idle
+
+
+@each_page
+def test_every_button_does_something(page):
+    assert _idle(_read(page)[1]) == []
+
+
+@pytest.mark.parametrize('lines, number', [
+    (['button Save'], 1), (['button(type="button") Save'], 1), (['button(@click="save()") Save'], 0), (['button(@click.stop="save()") Save'], 0),
+    (['form(@submit.prevent="save()")', '  button Save'], 0), (['form(@submit.prevent="save()")', '  button(type="button") Save'], 1),
+    (['.box(@click="open()")', '  button(type="button") Open'], 0), (['.box(@click="open()") Open', 'button(type="button") Save'], 1)])
+def test_a_button_without_a_use_is_known(tmp_path, lines, number):
+    page = tmp_path / 'page.vue'
+    page.write_text('<template lang="pug">\ndiv\n%s\n</template>\n' % '\n'.join('  ' + line for line in lines), encoding='utf-8')
+    assert len(_idle(_read(page)[1])) == number
+
+
 @each_page
 def test_a_button_holds_nothing_else_to_press(page):
     """One press would then do two things, or only the part in the middle would do something."""
