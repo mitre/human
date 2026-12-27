@@ -24,7 +24,7 @@ onMounted(async () => {});
 .boxes {
   align-content: start;
   display: grid;
-  flex: 3 1 var(--size-read);
+  flex: 3 1 var(--size-window-large);
   gap: 1.5rem;
 }
 .boxes.of-four {
@@ -47,7 +47,7 @@ onMounted(async () => {});
   justify-content: space-between;
 }
 .step .digit {
-  font-size: 2.5rem;
+  font-size: var(--size-letter-title);
   line-height: 1;
   opacity: 30%;
 }
@@ -59,15 +59,15 @@ onMounted(async () => {});
 .human-box hr {
   margin: 1.5rem 0;
 }
-/* A label, a slider and its number, or a label and a wide field */
+/* A label and its field, or a label, a slider and its number. The label takes no more room than its words. */
 .fields {
   align-items: center;
   display: grid;
   gap: 0.75rem 1rem;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  grid-template-columns: minmax(0, max-content) minmax(11em, 1fr);
 }
 .fields.with-number {
-  grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) var(--size-field-small);
+  grid-template-columns: minmax(0, max-content) minmax(6em, 1fr) var(--size-field-small);
 }
 .fields input[type="range"] {
   width: 100%;
