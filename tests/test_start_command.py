@@ -180,9 +180,25 @@ def _started(words):
     words = [word for word in words[1:] if word not in ('-Wait', '-NoNewWindow')]  # these two take no value
     given = dict(zip(words[::2], words[1::2]))
     assert len(words) == 4 and set(given) == {'-FilePath', '-ArgumentList'}, 'Start-Process cannot read this: %s' % words
-    # As a Windows program does: only the double quote groups words, and a backslash before it takes its meaning away
-    parts = re.findall(r'(?:\\"|"(?:\\"|[^"])*(?:"|$)|[^\s"])+', given['-ArgumentList'])
-    return [given['-FilePath'], *(re.sub(r'(\\?)"', lambda quote: '"' if quote[1] else '', part) for part in parts)]
+    return [given['-FilePath'], *_split_windows(given['-ArgumentList'])]
+
+
+def _split_windows(text):
+    """As a Windows program does: only the double quote groups words. Of the backslashes before one, two stand for one, and one left over takes its
+    meaning away."""
+    words, is_quoted, apart = [], False, True
+    for slashes, quote, space, sign in re.findall(r'(\\*)(?:(")|(\s)|([^\s"\\]|$))', text):
+        if (slashes or quote or sign) and apart:
+            words.append('')
+            apart = False
+        if quote:
+            words[-1] += slashes[::2] if len(slashes) % 2 == 0 else slashes[:len(slashes) // 2] + quote
+            is_quoted ^= len(slashes) % 2 == 0
+            continue
+        if words and not apart:
+            words[-1] += slashes + (space if is_quoted else '') + sign
+        apart = apart or bool(space and not is_quoted)
+    return words
 
 
 SHELLS = {'linux': split_sh, 'darwin': split_sh, 'windows-psh': split_powershell}
@@ -243,13 +259,26 @@ def test_every_word_of_the_command_is_right(page, system, monkeypatch):
     check(page, system, monkeypatch)
 
 
+@pytest.mark.parametrize('words', [['a'], ['a b', 'c'], ['a "b" c'], ['C:\\new\\', 'x'], ['C:\\a b\\', 'x'], ['a\\"', '\\\\"b c\\\\'], ['', 'x']], ids=str)
+def test_windows_words_are_read_as_python_writes_them(words):
+    assert _split_windows(subprocess.list2cmdline(words)) == words
+
+
 @needs_node
-@pytest.mark.parametrize('human', [dict(name='two words'), dict(extra=['echo "a b"', 'echo c'])], ids=['a name with a space', 'commands'])
 @pytest.mark.parametrize('page, system', [
     pytest.param(page, system, marks=[pytest.mark.xfail(raises=AssertionError, strict=True, reason='the words get no quotes of their own')]
                  if system == 'windows-psh' else []) for page, system in SYSTEMS])
-def test_quotes_keep_words_together(page, system, human, monkeypatch):
-    check(page, system, monkeypatch, **human)
+def test_a_name_with_a_space_stays_together(page, system, monkeypatch):
+    check(page, system, monkeypatch, name='two words')
+
+
+@needs_node
+@pytest.mark.parametrize('extra', [
+    ['whoami'], ['echo c', 'echo d'], ['echo "a b"', 'echo c'], ["echo 'a b'"], ['echo $HOME `id` $(id)'], ['dir C:\\new\\'], ['dir "C:\\a b\\"', 'dir D:\\'],
+], ids=' '.join)
+@pytest.mark.parametrize('page, system', SYSTEMS)
+def test_commands_arrive_as_they_were_written(page, system, extra, monkeypatch):
+    check(page, system, monkeypatch, extra=extra)
 
 
 @needs_node

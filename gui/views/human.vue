@@ -323,19 +323,13 @@ export default {
           break;
       }
     },
+    // Each command as one word for human.py, just as it was written
     formatExtra(extra, platform) {
-      let formatted_commands = "";
-      extra.forEach((command) => {
-        switch (platform) {
-          case "darwin":
-          case "linux":
-            command = command.replace(/\\/g, "\\\\");
-            command = command.replace(/"/g, '\\"');
-            break;
-        }
-        formatted_commands += '"' + command + '" ';
-      });
-      return formatted_commands;
+      const quote = platform === "windows-psh"
+        // Inside the text for Start-Process: first as a Windows program reads quotes, then as PowerShell does
+        ? (command) => `"${command.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, "$&$&")}"`.replace(/["`$]/g, "`$&")
+        : (command) => `'${command.replace(/'/g, "'\\''")}'`;
+      return extra.map(quote).join(" ");
     },
   },
 };
@@ -391,11 +385,11 @@ div
         .buttons
           button#append-command.button.is-small(type="button", @click="commands.push('')") Add Command
           button#clear-commands.button.is-small(type="button", :disabled="!commands.length", @click="commands = []") Clear Commands
-        .field.has-addons(v-for="(command, index) in commands", :key="index")
+        .field.has-addons(v-for="(command, place) in commands", :key="place")
           .control.is-expanded
-            input.input.is-small(v-model="commands[index]", type="text", :aria-label="`Command ${index + 1}`", placeholder="Command")
+            input.input.is-small(v-model="commands[place]", type="text", :aria-label="`Command ${place + 1}`", placeholder="Command")
           .control
-            button.button.is-small(type="button", :aria-label="`Remove command ${index + 1}`", @click="commands.splice(index, 1)") Remove
+            button.button.is-small(type="button", :aria-label="`Remove command ${place + 1}`", @click="commands.splice(place, 1)") Remove
         hr
         h2 Human behavior configuration:
         .fields.with-number
