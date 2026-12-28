@@ -2,6 +2,7 @@ from app.utility.base_object import BaseObject
 
 
 class Workflow(BaseObject):
+    """An activity that a human can do, such as a search in the browser: its name, description and the file of its code."""
 
     @property
     def display(self):
@@ -18,6 +19,11 @@ class Workflow(BaseObject):
         self.file = file
 
     def store(self, ram):
+        """Add this workflow to the stored ones, or give the stored one with the same name its description and file.
+
+        :param ram: stored objects by kind
+        :return: the stored workflow
+        """
         existing = self.retrieve(ram['workflows'], self.unique)
         if not existing:
             ram['workflows'].append(self)

@@ -2,6 +2,7 @@ from app.utility.base_object import BaseObject
 
 
 class Human(BaseObject):
+    """A built human: a program that acts like a user on another computer. It holds the workflows, the pauses between the tasks and the extra arguments."""
 
     @property
     def display(self):
@@ -24,6 +25,11 @@ class Human(BaseObject):
         self.workflows = workflows
 
     def store(self, ram):
+        """Add this human to the stored ones, or give the stored one with the same name its values.
+
+        :param ram: stored objects by kind
+        :return: the stored human
+        """
         existing = self.retrieve(ram['humans'], self.unique)
         if not existing:
             ram['humans'].append(self)

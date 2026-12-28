@@ -11,8 +11,13 @@ from plugins.human.app.workflow_reader import find_packages, read_texts
 
 
 class HumanService(BaseService):
+    """Reads the available workflows and packs a human with the chosen ones into an archive in the payloads of the plugin."""
 
     def __init__(self, services):
+        """Keep the services and folders that building a human needs.
+
+        :param services: services of Caldera by name; file_svc and data_svc are used
+        """
         self.file_svc = services.get('file_svc')
         self.data_svc = services.get('data_svc')
         self.log = self.add_service('human_svc', self)

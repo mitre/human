@@ -47,4 +47,5 @@ def find_packages(file: Path, program: Path, seen: set = None) -> set:
 
 
 def _parse(file):
+    """Return the syntax tree of a Python file without running it. file is its Path."""
     return ast.parse(file.read_bytes(), str(file))

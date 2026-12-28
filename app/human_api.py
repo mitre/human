@@ -18,6 +18,7 @@ class NewHumanSchema(ma.Schema):
 
 @for_all_public_methods(check_authorization)
 class HumanApi:
+    """The routes of the Human page: the workflows, the built humans, and building one. The decorator checks the login for each public method."""
 
     def __init__(self, services, human_svc):
         self.auth_svc = services.get('auth_svc')

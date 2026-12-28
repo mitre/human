@@ -9,6 +9,7 @@ access = BaseWorld.Access.APP
 
 
 async def enable(services):
+    """Read the workflows and add the routes of the Human page to the server. services holds the services of Caldera by name."""
     app = services.get('app_svc').application
     await services.get('data_svc').apply('humans')
     await services.get('data_svc').apply('workflows')
