@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from plugins.human.app.c_human import Human
+from plugins.human.app.workflow_reader import read_texts
 from stop_at_every_line import stand_ins
 
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -309,6 +310,14 @@ def test_an_activity_starts_each_command_as_it_was_written(activity, system, wor
     if is_windows:
         started = [_split_windows(args if isinstance(args, str) else subprocess.list2cmdline(args)) for args in started]
     assert started == [words, ['second']]
+
+
+@pytest.mark.parametrize('page', PAGES)
+def test_page_says_which_activity_runs_the_commands(page):
+    """It names each one that does as its list of activities does, and none that does not."""
+    text = (PLUGIN / page).read_text(encoding='utf-8')
+    descriptions = {file: read_texts(file, 'WORKFLOW_DESCRIPTION')[0] for file in WORKERS[0].parent.glob('[!_]*.py')}
+    assert {file for file, description in descriptions.items() if '"%s"' % description in text} == set(WORKERS)
 
 
 @needs_node

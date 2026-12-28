@@ -382,6 +382,7 @@ div
               span {{ workflow.description }}
         hr
         h2 Custom Commands:
+        p.mb-3 They run only if you also select "Execute custom commands" above.
         .buttons
           button#append-command.button.is-small(type="button", @click="commands.push('')") Add Command
           button#clear-commands.button.is-small(type="button", :disabled="!commands.length", @click="commands = []") Clear Commands
