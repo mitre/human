@@ -307,13 +307,13 @@ export default {
             this.humans[this.selectedHuman].name
           }"; Start-Process -FilePath ".\\${
             this.humans[this.selectedHuman].name
-          }\\Scripts\\pip.exe" -ArgumentList "install -r ${
+          }\\Scripts\\pip.exe" -ArgumentList "install -r \`"${
             this.humans[this.selectedHuman].name
-          }\\requirements.txt" -Wait; Start-Process -FilePath ".\\\\${
+          }\`"\\requirements.txt" -Wait; Start-Process -FilePath ".\\\\${
             this.humans[this.selectedHuman].name
-          }\\\\Scripts\\\\python.exe" -ArgumentList "${
+          }\\\\Scripts\\\\python.exe" -ArgumentList "\`"${
             this.humans[this.selectedHuman].name
-          }/human.py --clustersize ${
+          }\`"/human.py --clustersize ${
             this.humans[this.selectedHuman].tasks_per_cluster
           } --taskinterval ${
             this.humans[this.selectedHuman].task_interval
@@ -326,8 +326,8 @@ export default {
     // Each command as one word for human.py, just as it was written
     formatExtra(extra, platform) {
       const quote = platform === "windows-psh"
-        // Inside the text for Start-Process: first as a Windows program reads quotes, then as PowerShell does
-        ? (command) => `"${command.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, "$&$&")}"`.replace(/["`$]/g, "`$&")
+        // Inside the text for Start-Process: first as a Windows program reads quotes, then as PowerShell does, which also knows the curved ones
+        ? (command) => `"${command.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, "$&$&")}"`.replace(/["\u201c-\u201e`$]/g, "`$&")
         : (command) => `'${command.replace(/'/g, "'\\''")}'`;
       return extra.map(quote).join(" ");
     },

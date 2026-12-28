@@ -4,23 +4,32 @@ Node makes the command with the script of the page. Here it is split as the shel
 These tests need Caldera: run them from its folder, with the plugin in plugins/human.
 """
 import argparse
+import ast
+import importlib
 import json
 import re
 import runpy
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from plugins.human.app.c_human import Human
+from stop_at_every_line import stand_ins
 
 PLUGIN = Path(__file__).resolve().parents[1]
 PROGRAM = PLUGIN / 'pyhuman'
 PAGES = [str(file.relative_to(PLUGIN)) for file in sorted(PLUGIN.rglob('*.vue')) if 'commandBlock' in file.read_text(encoding='utf-8')]
 SYSTEMS = [(page, system) for page in PAGES
            for system in re.findall(r'option\(value="([\w-]+)"', (PLUGIN / page).read_text(encoding='utf-8'))]
+
+# The activities that do something with the commands of a human, and the name that Python has for each system
+WORKERS = [file for file in sorted((PROGRAM / 'app' / 'workflows').glob('[!_]*.py'))
+           if any(isinstance(node, ast.Name) and node.id == 'extra' for node in ast.walk(ast.parse(file.read_bytes())))]
+PYTHON_NAMES = {'windows-psh': 'win32'}  # the others have the same name
 
 SERVER = 'http://caldera:8888'
 
@@ -149,7 +158,7 @@ def split_sh(command):
 def split_powershell(command):
     """The words of each program that PowerShell starts. Start-Process hands over one text, which the program splits itself.
     Not read: what PowerShell works out, such as $server + '/file'."""
-    pieces = re.compile(r"""(\s+)|([;,()])|"((?:[^"`]|`.|"")*)"|'((?:[^']|'')*)'|((?:[^\s;,()"'`]|`.)+)""", re.DOTALL)
+    pieces = re.compile(r"""(\s+)|([;,()])|"((?:[^"\u201c-\u201e`]|`.|"")*)"|'((?:[^']|'')*)'|((?:[^\s;,()"'`]|`.)+)""", re.DOTALL)
     programs, variables, at, depth, apart = [[]], {}, 0, 0, True
 
     def value(text):  # only the double quote puts in the value of a variable
@@ -248,7 +257,7 @@ needs_node = pytest.mark.skipif(not shutil.which('node'), reason='needs node')
 
 
 def test_subjects_are_found():
-    assert len(PAGES) >= 1
+    assert len(PAGES) >= 1 and len(WORKERS) >= 1
     assert {page: {system for on, system in SYSTEMS if on == page} for page in PAGES} == {page: set(SHELLS) for page in PAGES}
 
 
@@ -265,9 +274,7 @@ def test_windows_words_are_read_as_python_writes_them(words):
 
 
 @needs_node
-@pytest.mark.parametrize('page, system', [
-    pytest.param(page, system, marks=[pytest.mark.xfail(raises=AssertionError, strict=True, reason='the words get no quotes of their own')]
-                 if system == 'windows-psh' else []) for page, system in SYSTEMS])
+@pytest.mark.parametrize('page, system', SYSTEMS)
 def test_a_name_with_a_space_stays_together(page, system, monkeypatch):
     check(page, system, monkeypatch, name='two words')
 
@@ -275,10 +282,33 @@ def test_a_name_with_a_space_stays_together(page, system, monkeypatch):
 @needs_node
 @pytest.mark.parametrize('extra', [
     ['whoami'], ['echo c', 'echo d'], ['echo "a b"', 'echo c'], ["echo 'a b'"], ['echo $HOME `id` $(id)'], ['dir C:\\new\\'], ['dir "C:\\a b\\"', 'dir D:\\'],
+    ['C:\\Windows\\System32\\notepad.exe C:\\Users\\me\\a.txt'], ['echo \u201ca b\u201d \u201ec\u201c \u2018d\u2019'],
 ], ids=' '.join)
 @pytest.mark.parametrize('page, system', SYSTEMS)
 def test_commands_arrive_as_they_were_written(page, system, extra, monkeypatch):
     check(page, system, monkeypatch, extra=extra)
+
+
+@pytest.mark.parametrize('words', [
+    ['whoami'], ['notepad', 'a b.txt', ''], ['C:\\Windows\\System32\\notepad.exe', 'C:\\Users\\me\\a.txt'], ['C:\\Program Files\\a.exe', '\\\\server\\a b\\', 'c'],
+    ['/opt/a b/run', "it's", '"quoted"', '$HOME', '%PATH%', 'a\\ b', '~/c'],
+], ids=' '.join)
+@pytest.mark.parametrize('system', SHELLS)
+@pytest.mark.parametrize('activity', WORKERS, ids=lambda file: file.stem)
+def test_an_activity_starts_each_command_as_it_was_written(activity, system, words, monkeypatch):
+    """The program that is started gets the words that somebody wrote in the way of the system. Nothing is started here: Windows is given one text,
+    and Python makes that text of a list with list2cmdline."""
+    for name, module in stand_ins().items():
+        monkeypatch.setitem(sys.modules, name, module)
+    work, started = importlib.import_module('plugins.human.pyhuman.app.workflows.' + activity.stem).load(), []
+    is_windows = system == 'windows-psh'
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, 'platform', PYTHON_NAMES.get(system, system))
+        patch.setattr(subprocess, 'Popen', lambda args, **kwargs: started.append(args))
+        work.action([(subprocess.list2cmdline if is_windows else shlex.join)(words), 'second'])
+    if is_windows:
+        started = [_split_windows(args if isinstance(args, str) else subprocess.list2cmdline(args)) for args in started]
+    assert started == [words, ['second']]
 
 
 @needs_node

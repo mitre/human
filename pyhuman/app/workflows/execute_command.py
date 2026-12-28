@@ -1,5 +1,6 @@
 import shlex
 import subprocess
+import sys
 
 from ..utility.base_workflow import BaseWorkflow
 
@@ -20,4 +21,5 @@ class ExecuteCommand(BaseWorkflow):
     @staticmethod
     def action(extra=None):
         for c in extra:
-            subprocess.Popen(shlex.split(c))
+            # A Windows program splits its command itself, and a backslash is part of a path there
+            subprocess.Popen(c if sys.platform == 'win32' else shlex.split(c))
