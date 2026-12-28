@@ -367,7 +367,7 @@ export default {
             this.humans[this.selectedHuman].name
           }\\\\Scripts\\\\python.exe" -ArgumentList "${
             this.humans[this.selectedHuman].name
-          }/human.py' --clustersize ${
+          }/human.py --clustersize ${
             this.humans[this.selectedHuman].tasks_per_cluster
           } --taskinterval ${
             this.humans[this.selectedHuman].task_interval
