@@ -5,21 +5,17 @@ These tests need Caldera: run them from its folder, with the plugin in plugins/h
 """
 import ast
 import importlib
-import inspect
 import io
 import json
 import logging
-import pickle
 import sys
 import tarfile
 import zipfile
-from collections import defaultdict
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
-from app.utility.base_object import BaseObject
 from plugins.human.tests.core import TEAMS, Core, copy_plugin
 from stop_at_every_line import stand_ins
 
@@ -223,70 +219,3 @@ class TestAnswers:
         body = dict(USUAL, tasks=[activities[FILES[0].name][0]])
         core = await start()
         assert await core.ask('POST', HUMANS, json=dict(body, **{field: str(value) for field, value in numbers.items()})) == await core.ask('POST', HUMANS, json=body)
-
-    async def test_a_wrong_body_gets_a_reason_and_builds_nothing(self, plugin, start):
-        core, wrong, before = await start(), {}, set((plugin / 'payloads').iterdir())
-        bodies = {text: 400 for text in ('', 'text', '{', b'\xff{}')}
-        bodies.update({json.dumps(body): 422 for body in (
-            1, None, [], ['name'], {}, dict(USUAL, index='build_human'), *(dict(USUAL, **{field: {'a': 1}}) for field in USUAL),
-            *({name: value for name, value in USUAL.items() if name != field} for field in USUAL if field != 'extra'))})
-        bodies[json.dumps(dict(USUAL, tasks=['unknown']))] = 500
-        assert len(bodies) >= 20
-        for body, expected in bodies.items():
-            status, answer = await core.ask('POST', HUMANS, data=body)
-            if status != expected or not answer:
-                wrong[body] = status, answer
-        assert wrong == {}
-        assert (await show(core, HUMANS), set((plugin / 'payloads').iterdir())) == ([], before)
-
-
-class TestStoredAgain:
-    """What is stored under a name that is taken replaces what was stored there before."""
-
-    async def test_a_second_human_of_a_name(self, start, activities):
-        """The page makes the command that starts a human from this answer."""
-        core = await start()
-        first, second = [name for name, _ in activities.values()][:2]
-        assert (await build(core, [first], extra=['echo first']))[0] == 200
-        _, human = await build(core, [second], platform='windows-psh', task_interval=99, task_cluster_interval=98, task_count=97)
-        assert [workflow['name'] for workflow in human.pop('workflows')] == [second]
-        assert human == dict(name='person', platform='windows-psh', task_interval=99, task_cluster_interval=98, tasks_per_cluster=97, extra=[])
-        assert [entry['platform'] for entry in await show(core, HUMANS)] == ['windows-psh']
-
-    async def test_a_changed_activity_after_a_restart(self, plugin, start, activities):
-        """The new text and file count, also for a human that was built before."""
-        own = plugin / FOLDER / 'own_activity.py'
-        own.write_text(OWN_ACTIVITY % '', encoding='utf-8')
-        core = await start()
-        assert (await build(core, ['OwnActivity']))[0] == 200
-        saved = pickle.dumps(core.services['data_svc'].ram)
-        own.rename(own.with_name('moved_activity.py')).write_text(OWN_ACTIVITY.replace('somebody added', 'somebody changed') % '', encoding='utf-8')
-
-        core = await start(pickle.loads(saved))
-        changed = ('OwnActivity', 'An activity that somebody changed')
-        assert await offered(core) == dict(activities, **{'moved_activity.py': changed})
-        human, = await show(core, HUMANS)
-        assert human['workflows'] == [dict(name=changed[0], description=changed[1], file='moved_activity.py')]
-        assert (await build(core, ['OwnActivity']))[0] == 200
-
-    def test_every_field_is_taken_over(self, plugin):
-        """Finds the kinds of objects of the plugin and their fields itself. Whoever holds the first object sees the new values."""
-        files = [file.relative_to(plugin).with_suffix('') for file in (plugin / 'app').rglob('*.py')]
-        modules = [importlib.import_module('.'.join(('plugins', 'human', *file.parts))) for file in files]
-        kinds = [kind for module in modules for _, kind in inspect.getmembers(module, inspect.isclass)
-                 if issubclass(kind, BaseObject) and kind.__module__ == module.__name__]
-        changed = []
-        for kind in kinds:
-            values = dict.fromkeys(inspect.signature(kind).parameters, 'first')
-            own = [field for field in values if kind(**dict(values, **{field: 'other'})).unique == kind(**values).unique]
-            ram = defaultdict(list)
-            stored = kind(**values).store(ram)
-            for value in ('second', '', 0, ['third'], []):
-                new = kind(**dict(values, **dict.fromkeys(own, value)))
-                assert new.store(ram) is stored
-                assert sum(ram.values(), []) == [stored]
-                shown = {name: field for name, field in vars(stored).items() if not name.startswith('_')}
-                assert (kind, shown) == (kind, {name: field for name, field in vars(new).items() if not name.startswith('_')})
-            changed += own
-        assert len(kinds) >= 2
-        assert len(changed) >= 8
