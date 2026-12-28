@@ -28,4 +28,10 @@ class Human(BaseObject):
         if not existing:
             ram['humans'].append(self)
             return self.retrieve(ram['humans'], self.unique)
+        existing.update('platform', self.platform)
+        existing.update('task_interval', self.task_interval)
+        existing.update('task_cluster_interval', self.task_cluster_interval)
+        existing.update('tasks_per_cluster', self.tasks_per_cluster)
+        existing.update('extra', self.extra)
+        existing.update('workflows', self.workflows)
         return existing
